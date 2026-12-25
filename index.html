@@ -407,12 +407,15 @@ const NET={token:'',name:'',admin:false,rev:0,others:[],busy:false,saving:false}
 async function api(a,d){const r=await fetch('/api/'+a,{method:'POST',body:JSON.stringify({token:NET.token,...d})}),j=await r.json();if(!r.ok){if(r.status===401){NET.token='';login('บัญชีถูกเข้าใช้จากที่อื่น หรือเซิร์ฟเวอร์รีสตาร์ท')}throw new Error(j.error)}return j}
 const LIMIT={lv:[1,100000],gold:[0,1e12],gem:[0,1e9],sp:[0,1e9]};
 function applyOps(ops,rev){for(const o of ops||[]){if(o.rev<=NET.rev)continue;const[a,b]=LIMIT[o.field];P[o.field]=Math.min(b,Math.max(a,P[o.field]+o.delta));if(o.field==='lv'){P.exp=0;P.hp=maxHp();P.mp=maxMp()}say('แอดมินปรับ '+o.field+' '+(o.delta>0?'+':'')+o.delta)}NET.rev=Math.max(NET.rev,rev)}
-save=function(){if(!NET.token)return false;if(!NET.saving){NET.saving=true;api('save',{save:P,rev:NET.rev}).then(r=>{NET.saving=false;if(!r.ok){applyOps(r.ops,r.rev);save()}}).catch(()=>{NET.saving=false;say('บันทึกขึ้นเซิร์ฟเวอร์ไม่สำเร็จ')})}return true};
+let lastPush=0,pushTimer=0;
+function push(){clearTimeout(pushTimer);pushTimer=0;if(!NET.token||NET.saving)return;NET.saving=true;lastPush=Date.now();api('save',{save:P,rev:NET.rev}).then(r=>{NET.saving=false;if(!r.ok){applyOps(r.ops,r.rev);push()}}).catch(()=>{NET.saving=false;say('บันทึกขึ้นเซิร์ฟเวอร์ไม่สำเร็จ')})}
+save=function(){if(!NET.token)return false;if(!pushTimer)pushTimer=setTimeout(push,Math.max(0,30000-(Date.now()-lastPush)));return true};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)push()});
 function login(msg=''){open_(`<h1>SONTEEN RPG</h1><h3>เข้าสู่ระบบ</h3><input id="un" placeholder="ชื่อผู้เล่น" maxlength="16"><input id="pw" type="password" placeholder="รหัสผ่าน (6 ตัวขึ้นไป)" maxlength="64"><p id="le">${msg}</p><div>${btn('login','เข้าสู่ระบบ')}${btn('register','สมัครสมาชิก')}</div>`);$('#panel').classList.add('title')}
 async function enter(kind){try{const r=await api(kind,{name:$('#un').value.trim(),pass:$('#pw').value});if(r.dev){location.href='/admin';return}
-Object.assign(NET,{token:r.token,name:r.name,admin:r.admin,rev:r.rev});P=ext(r.save&&valid(r.save)?r.save:fresh());FX=[];cd={};Q=[];SHOTS=[];curZ=-1;spawn();if(!r.save)save();try{sessionStorage.setItem('sonteen_token',r.token)}catch(e){}title()}catch(e){const el=$('#le');if(el)el.textContent=e.message}}
+Object.assign(NET,{ws:r.ws,token:r.token,name:r.name,admin:r.admin,rev:r.rev});P=ext(r.save&&valid(r.save)?r.save:fresh());FX=[];cd={};Q=[];SHOTS=[];curZ=-1;spawn();if(!r.save)push();try{sessionStorage.setItem('sonteen_token',r.token)}catch(e){}title()}catch(e){const el=$('#le');if(el)el.textContent=e.message}}
 const baseCommand=command,baseMenu=menu,baseDraw=draw;
-command=function(c){if(c==='login'||c==='register')return enter(c);if(!NET.token)return;if(c==='logout'){save();NET.token='';return login()}if(c==='adminpanel'){save();window.open('/admin','_blank');return}baseCommand(c)};
+command=function(c){if(c==='save:1'){push();say('บันทึกแล้ว');return baseCommand('close')}if(c==='login'||c==='register')return enter(c);if(!NET.token)return;if(c==='logout'){push();NET.token='';if(NET.sock)NET.sock.close();return login()}if(c==='adminpanel'){push();window.open('/admin','_blank');return}baseCommand(c)};
 menu=function(){if(!NET.token)return;baseMenu();if(NET.admin)$('#panel .grid').insertAdjacentHTML('beforeend',btn('adminpanel','แผงแอดมิน'))};
 saves=function(){open_(`<h2>บัญชี ${NET.name}</h2><p>เกมบันทึกขึ้นเซิร์ฟเวอร์อัตโนมัติ</p>${btn('save:1','บันทึกตอนนี้')}${btn('logout','ออกจากระบบ')}`)};
 $('#menuBtn').removeEventListener('click',baseMenu);$('#menuBtn').addEventListener('click',()=>menu());
@@ -420,7 +423,12 @@ draw=function(){baseDraw();if(!NET.token)return;const cx=Math.max(0,Math.min(W-V
 const tag=(n,lv,adm,x,y)=>{const t=n+' Lv'+lv;g.fillStyle='#000';g.fillText(t,x+1,y+1);g.fillStyle='#fff';g.fillText(t,x,y);if(adm){g.fillStyle='#3dff6e';g.fillText('✔',x+g.measureText(t).width/2+8,y)}};
 for(const o of NET.others){o.sx=o.sx===undefined?o.x:o.sx+(o.x-o.sx)*.2;o.sy=o.sy===undefined?o.y:o.sy+(o.y-o.sy)*.2;const x=o.sx-cx,y=o.sy-cy;if(x<-40||y<-40||x>VW+40||y>VH+40)continue;sprite(ART.hero,x,y+15,54,1,0);tag(o.name,o.lv,o.admin,x,y-44)}
 tag(NET.name,P.lv,NET.admin,P.x-cx,P.y-cy-48)};
-setInterval(async()=>{if(!NET.token||NET.busy||document.hidden)return;NET.busy=true;try{const r=await api('sync',{x:P.x,y:P.y,lv:P.lv,rev:NET.rev});const old=new Map(NET.others.map(o=>[o.name,o]));NET.others=r.players.map(p=>({...p,sx:old.get(p.name)?.sx,sy:old.get(p.name)?.sy}));NET.admin=r.admin;if(r.rev>NET.rev){applyOps(r.ops,r.rev);save()}}catch(e){}NET.busy=false},250);
+function onSync(r){const old=new Map(NET.others.map(o=>[o.name,o]));NET.others=r.players.map(p=>({...p,sx:old.get(p.name)?.sx,sy:old.get(p.name)?.sy}));NET.admin=r.admin;if(r.rev>NET.rev){applyOps(r.ops,r.rev);push()}}
+function socket(){if(NET.sock&&NET.sock.readyState<2)return NET.sock;if(Date.now()-(NET.tried||0)<5000)return null;NET.tried=Date.now();const w=new WebSocket(location.origin.replace(/^http/,'ws')+'/api/ws?token='+NET.token);w.onmessage=e=>onSync(JSON.parse(e.data));w.onclose=e=>{if(e.code===4001&&w===NET.sock&&NET.token){NET.token='';login('บัญชีถูกเข้าใช้จากที่อื่น')}};return NET.sock=w}
+let sent='',sentAt=0;
+setInterval(async()=>{if(!NET.token||NET.busy||document.hidden)return;const d={x:Math.round(P.x),y:Math.round(P.y),lv:P.lv,rev:NET.rev};
+if(NET.ws){const w=socket(),m=JSON.stringify(d);if(w&&w.readyState===1&&(m!==sent||Date.now()-sentAt>2000)){w.send(m);sent=m;sentAt=Date.now()}return}
+NET.busy=true;try{onSync(await api('sync',d))}catch(e){}NET.busy=false},500);
 document.head.insertAdjacentHTML('beforeend','<style>#panel input:not([type]),#panel input[type=password]{width:260px;margin:4px;padding:10px;font-size:16px;border-radius:8px;border:1px solid #c9a45c;background:#10091f;color:#fff;user-select:text;-webkit-user-select:text}#le{color:#ff8fb0;background:none}</style>');
 login();
 </script>
