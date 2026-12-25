@@ -1,0 +1,15 @@
+<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SONTEEN แผงควบคุม</title>
+<style>body{margin:0;padding:12px;background:#10091f;color:#eee;font:15px system-ui}input,button{font:inherit;padding:8px;margin:3px;border-radius:8px;border:1px solid #9b5cff;background:#1c1230;color:#fff}article{border:1px solid #c9a45c66;border-radius:12px;padding:10px;margin:10px 0}b.ok{color:#3dff6e}.f{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.f span{min-width:150px}.f input{width:100px}</style></head><body>
+<h2>แผงควบคุมผู้เล่น</h2><div id="lg"><input id="n" placeholder="ชื่อ"><input id="p" type="password" placeholder="รหัสผ่าน"><button id="go">เข้าสู่ระบบ</button></div>
+<div id="tools" hidden><input id="q" placeholder="ค้นหาชื่อ"><button id="re">รีเฟรช</button></div><p id="msg"></p><div id="list"></div>
+<script>
+const $=s=>document.querySelector(s);let token='',users=[],dev=false;try{token=sessionStorage.getItem('sonteen_token')||''}catch(e){}
+async function api(a,d){const r=await fetch('/api/'+a,{method:'POST',body:JSON.stringify({token,...d})}),j=await r.json();if(!r.ok)throw new Error(j.error);return j}
+const NAMES={lv:'เลเวล',gold:'เงิน',gem:'เพชร',sp:'แต้มอัปสเตตัส'};
+function render(){const q=$('#q').value.toLowerCase();$('#list').innerHTML=users.filter(u=>u.name.toLowerCase().includes(q)).map(u=>`<article data-n="${u.name}"><h3>${u.name} ${u.admin?'<b class="ok">✔</b>':''} <small>${u.online?'ออนไลน์':'ออฟไลน์'}</small></h3>${Object.entries(NAMES).map(([k,t])=>`<div class="f"><span>${t}: <b>${u[k]}</b></span><input type="number" min="1" placeholder="จำนวน"><button data-f="${k}" data-s="1">เพิ่ม</button><button data-f="${k}" data-s="-1">ลด</button></div>`).join('')}${dev?`<label><input type="checkbox" data-adm ${u.admin?'checked':''}> เป็นแอดมิน</label>`:''}</article>`).join('')||'ไม่มีผู้เล่น'}
+async function load(){try{const r=await api('list');users=r.users;dev=r.dev;$('#lg').hidden=true;$('#tools').hidden=false;$('#msg').textContent=dev?'โหมด dev: ผู้สมัคร '+users.length+' คน':'โหมดแอดมิน: แก้ได้เฉพาะตัวเอง';render()}catch(e){$('#msg').textContent=token?e.message:''}}
+$('#go').onclick=async()=>{try{token='';token=(await api('login',{name:$('#n').value.trim(),pass:$('#p').value})).token;load()}catch(e){$('#msg').textContent=e.message}};
+$('#re').onclick=load;$('#q').oninput=render;
+$('#list').addEventListener('click',async e=>{const b=e.target,a=b.closest('article');if(!a)return;try{if(b.dataset.f){const n=Math.floor(+b.previousElementSibling.value||+b.previousElementSibling.previousElementSibling.value);if(!(n>0))throw new Error('ใส่จำนวนก่อน');await api('edit',{name:a.dataset.n,field:b.dataset.f,delta:n*+b.dataset.s})}else if('adm'in b.dataset)await api('setadmin',{name:a.dataset.n,value:b.checked});else return;load()}catch(x){$('#msg').textContent=x.message}});
+load();
+</script></body></html>
