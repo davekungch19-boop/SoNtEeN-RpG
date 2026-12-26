@@ -3,7 +3,8 @@ import { scryptSync, randomBytes } from 'node:crypto';
 import game from './index.html';
 import admin from './admin.html';
 
-const FIELD={lv:[1,100000],gold:[0,1e12],gem:[0,1e9],sp:[0,1e9]};
+const FIELD={lv:[1,67000]};for(const k of['gold','gem','sp','str','vit','mag','ten','dex','luk','cdm'])FIELD[k]=[0,1e15];
+const BASE=['lv','gold','gem','sp'],RANGE={'':250,mage:400};
 const fail=m=>{throw{m}};
 const hash=(p,salt)=>scryptSync(p,salt,32).toString('hex');
 
@@ -25,8 +26,8 @@ export class Game extends DurableObject {
     for(const[k,v]of this.kv.list({prefix:'s:'}))if(v.name===name&&v.dev===dev)this.kv.delete(k);
     for(const ws of this.ctx.getWebSockets()){const a=ws.deserializeAttachment();if(a.name===name)ws.close(4001,'login')}
     const t=randomBytes(24).toString('hex');this.kv.put('s:'+t,{name,dev});return t}
-  players(me){const out=[];for(const ws of this.ctx.getWebSockets()){const p=ws.deserializeAttachment();if(p.name!==me&&ws.readyState===1&&Date.now()-p.t<6000)out.push({name:p.name,x:p.x,y:p.y,lv:p.lv,admin:!!this.users.get(p.name)?.admin})}return out}
-  row(n,u){const online=this.ctx.getWebSockets().some(ws=>ws.deserializeAttachment().name===n&&ws.readyState===1);return{name:n,admin:u.admin,online,lv:u.save?.lv??1,gold:u.save?.gold??0,gem:u.save?.gem??0,sp:u.save?.sp??0}}
+  players(me){const out=[];for(const ws of this.ctx.getWebSockets()){const p=ws.deserializeAttachment();if(p.name!==me&&ws.readyState===1&&Date.now()-p.t<6000)out.push({name:p.name,x:p.x,y:p.y,lv:p.lv,pvp:p.pvp,hp:p.hp??1,bounty:this.users.get(p.name)?.bounty||0,admin:!!this.users.get(p.name)?.admin})}return out}
+  row(n,u){const online=this.ctx.getWebSockets().some(ws=>ws.deserializeAttachment().name===n&&ws.readyState===1);return{name:n,admin:u.admin,online,lv:u.save?.lv??1,gold:u.save?.gold??0,gem:u.save?.gem??0,sp:u.save?.sp??0,...Object.fromEntries(['str','vit','mag','ten','dex','luk','cdm'].map(k=>[k,u.save?.[k]??0])),bounty:u.bounty||0}}
 
   async fetch(req){
     const url=new URL(req.url),act=url.pathname.slice(5);
@@ -34,7 +35,7 @@ export class Game extends DurableObject {
       const s=this.kv.get('s:'+url.searchParams.get('token'));
       if(!s||s.dev||req.headers.get('Upgrade')!=='websocket')return new Response('',{status:401});
       const[client,server]=Object.values(new WebSocketPair());this.ctx.acceptWebSocket(server);
-      server.serializeAttachment({name:s.name,x:0,y:0,lv:1,t:0});
+      server.serializeAttachment({name:s.name,x:0,y:0,lv:1,t:0,hp:1});
       return new Response(null,{status:101,webSocket:client});
     }
     try{
@@ -64,32 +65,59 @@ export class Game extends DurableObject {
     }
     if(act==='save'){
       const u=this.user(s.name);if(b.rev!==u.rev)return{ok:false,ops:u.ops.filter(o=>o.rev>b.rev),rev:u.rev};
-      if(!b.save||b.save.v!==1||!Object.keys(FIELD).every(k=>Number.isFinite(b.save[k])))fail('เซฟไม่ถูกต้อง');
+      if(!b.save||b.save.v!==1||!BASE.every(k=>Number.isFinite(b.save[k])))fail('เซฟไม่ถูกต้อง');
       u.save=b.save;this.put(s.name,u);return{ok:true,rev:u.rev};
     }
     const me=this.users.get(s.name);
     if(act==='list'){
-      if(s.dev)return{dev:true,users:[...this.users].map(([n,u])=>this.row(n,u))};
+      if(s.dev)return{dev:true,gap:this.kv.get('gap')??10,users:[...this.users].map(([n,u])=>this.row(n,u))};
       if(!me?.admin)fail('ไม่มีสิทธิ์');return{dev:false,users:[this.row(s.name,me)]};
     }
     if(act==='edit'){
       if(!s.dev&&!(me?.admin&&name===s.name))fail('ไม่มีสิทธิ์');
       const u=this.user(name),{field,delta}=b;if(!u.save)fail('ผู้เล่นยังไม่มีเซฟ');
       if(!Object.hasOwn(FIELD,field)||!Number.isInteger(delta))fail('ข้อมูลไม่ถูกต้อง');
-      const[lo,hi]=FIELD[field];u.save[field]=Math.min(hi,Math.max(lo,u.save[field]+delta));if(field==='lv')u.save.exp=0;
+      const[lo,hi]=FIELD[field];u.save[field]=Math.min(hi,Math.max(lo,(u.save[field]||0)+delta));if(field==='lv')u.save.exp=0;
       u.ops=[...u.ops,{rev:++u.rev,field,delta}].slice(-500);this.put(name,u);return this.row(name,u);
     }
+    if(act==='setgap'){if(!s.dev)fail('เฉพาะ dev');const g=Math.max(0,Math.min(67000,Math.floor(+b.gap)||0));this.kv.put('gap',g);return{gap:g}}
     if(act==='setadmin'){
       if(!s.dev)fail('เฉพาะ dev');const u=this.user(name);u.admin=!!b.value;this.put(name,u);return this.row(name,u);
     }
     fail('ไม่พบ');
   }
 
+  // PvP: ทั้งสองฝ่ายต้องเปิด อยู่ในระยะ และเว้นจังหวะตี
+  attack(ws,a,name){
+    const now=Date.now();if(!a.pvp||now-(a.last||0)<250)return;
+    const t=this.ctx.getWebSockets().find(w=>w.readyState===1&&w.deserializeAttachment().name===name);if(!t)return;
+    const v=t.deserializeAttachment();if(!v.pvp||now-v.t>6000||Math.hypot(a.x-v.x,a.y-v.y)>420)return;
+    ws.serializeAttachment({...a,last:now});
+    let hp=(now-(v.hurt||0)>8000?1:v.hp)-Math.max(.05,Math.min(.34,a.atk/v.mhp));const dead=hp<=0;
+    t.serializeAttachment({...v,hp:dead?1:hp,hurt:dead?0:now});
+    t.send(JSON.stringify({pv:{hp:dead?0:hp,by:a.name}}));
+    if(dead)this.reward(ws,a,v);
+  }
+  reward(ws,a,v){
+    const killer=this.users.get(a.name),victim=this.users.get(v.name),gap=this.kv.get('gap')??10,key='k:'+a.name+':'+v.name;
+    const note=m=>ws.send(JSON.stringify({note:m}));
+    if(!killer?.save||!victim?.save)return;
+    if(v.lv<a.lv-gap)return note('เป้าหมายเลเวลต่ำกว่าคุณเกิน '+gap+' ไม่ได้ค่าหัว');
+    if(Date.now()-(this.kv.get(key)||0)<600000)return note('ล้มคนเดิมซ้ำใน 10 นาที ไม่ได้ค่าหัว');
+    this.kv.put(key,Date.now());
+    const gold=Math.min(1e15,victim.save.lv*100+(victim.bounty||0));
+    killer.save.gold=Math.min(1e15,killer.save.gold+gold);killer.ops=[...killer.ops,{rev:++killer.rev,field:'gold',delta:gold}].slice(-500);
+    killer.bounty=Math.min(1e15,(killer.bounty||0)+victim.save.lv*100);victim.bounty=0;
+    this.put(a.name,killer);this.put(v.name,victim);note('ล้ม '+v.name+' รับค่าหัว '+gold+' ทอง');
+  }
+
   webSocketMessage(ws,msg){
     try{
       if(ws.readyState!==1)return;const d=JSON.parse(msg),a=ws.deserializeAttachment(),u=this.users.get(a.name);if(!u)return;
-      ws.serializeAttachment({name:a.name,x:+d.x||0,y:+d.y||0,lv:+d.lv||1,t:Date.now()});
-      ws.send(JSON.stringify({players:this.players(a.name),admin:u.admin,ops:u.ops.filter(o=>o.rev>d.rev),rev:u.rev}));
+      if(d.hit)return this.attack(ws,a,d.hit);
+      const hp=Date.now()-(a.hurt||0)>8000?1:a.hp;
+      ws.serializeAttachment({...a,x:+d.x||0,y:+d.y||0,lv:+d.lv||1,t:Date.now(),hp,pvp:!!d.pvp,atk:+d.atk||1,mhp:+d.mhp||100,job:d.job});
+      ws.send(JSON.stringify({bounty:u.bounty||0,players:this.players(a.name),admin:u.admin,ops:u.ops.filter(o=>o.rev>d.rev),rev:u.rev}));
     }catch(e){console.error(e)}
   }
 }
