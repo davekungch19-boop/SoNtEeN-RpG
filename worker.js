@@ -37,7 +37,7 @@ export class Game extends DurableObject {
     for(const[k,v]of this.kv.list({prefix:'s:'}))if(v.name===name&&!v.dev)this.kv.delete(k);
     for(const ws of this.ctx.getWebSockets())if(ws.readyState===1&&ws.deserializeAttachment().name===name)ws.close(code,reason)}
   players(me){const out=[];for(const ws of this.ctx.getWebSockets()){const p=ws.deserializeAttachment();if(p.name!==me&&ws.readyState===1&&Date.now()-p.t<6000)out.push({name:p.name,x:p.x,y:p.y,lv:p.lv,pvp:p.pvp,hp:p.hp??1,bounty:this.users.get(p.name)?.bounty||0,admin:!!this.users.get(p.name)?.admin})}return out}
-  row(n,u){const online=this.ctx.getWebSockets().some(ws=>ws.deserializeAttachment().name===n&&ws.readyState===1);return{name:n,white:!!u.white,reason:banned(u)?u.reason||'':'',banned:banned(u),days:banned(u)&&u.until?Math.ceil((u.until-Date.now())/864e5):0,own:u.save?.own||[],admin:u.admin,online,lv:u.save?.lv??1,gold:u.save?.gold??0,gem:u.save?.gem??0,sp:u.save?.sp??0,...Object.fromEntries(['str','vit','mag','ten','dex','luk','cdm'].map(k=>[k,u.save?.[k]??0])),bounty:u.bounty||0}}
+  row(n,u){const online=this.ctx.getWebSockets().some(ws=>ws.deserializeAttachment().name===n&&ws.readyState===1);return{name:n,isdev:!!u.dev,white:!!u.white,reason:banned(u)?u.reason||'':'',banned:banned(u),days:banned(u)&&u.until?Math.ceil((u.until-Date.now())/864e5):0,own:u.save?.own||[],admin:u.admin,online,lv:u.save?.lv??1,gold:u.save?.gold??0,gem:u.save?.gem??0,sp:u.save?.sp??0,...Object.fromEntries(['str','vit','mag','ten','dex','luk','cdm'].map(k=>[k,u.save?.[k]??0])),bounty:u.bounty||0}}
 
   async fetch(req){
     const url=new URL(req.url),act=url.pathname.slice(5);
@@ -81,9 +81,12 @@ export class Game extends DurableObject {
         if(sv.lv-u.save.lv>max&&this.cheat(s.name,'เลเวลขึ้นผิดปกติ'))fail('บัญชีถูกแบน 3 วัน: เลเวลขึ้นผิดปกติ')}
       u.savedAt=now;if(Array.isArray(sv.own)){sv.own=sv.own.filter(i=>!SPECIAL.includes(i)||(u.grants||[]).includes(i));sv.sw=worn(u,sv.sw);sv.am=worn(u,sv.am)}u.save=sv;this.put(s.name,u);return{ok:true,rev:u.rev};
     }
-    const me=this.users.get(s.name);
+    const me=this.users.get(s.name),root=s.dev;if(!s.dev&&me?.dev)s={...s,dev:true};
+    // ให้/ถอนยศ dev ได้เฉพาะบัญชี dev หลัก และ dev รองแตะบัญชี dev คนอื่นไม่ได้
+    if(!root&&this.users.get(name)?.dev&&name!==s.name)fail('จัดการบัญชี dev คนอื่นได้เฉพาะ dev หลัก');
+    if(act==='setdev'){if(!root)fail('เฉพาะ dev หลัก');const u=this.user(name);u.dev=!!b.value;u.admin=!!b.value;this.put(name,u);return this.row(name,u)}
     if(act==='list'){
-      if(s.dev)return{dev:true,gap:this.kv.get('gap')??10,users:[...this.users].map(([n,u])=>this.row(n,u))};
+      if(s.dev)return{dev:true,root,gap:this.kv.get('gap')??10,users:[...this.users].map(([n,u])=>this.row(n,u))};
       if(!me?.admin)fail('ไม่มีสิทธิ์');return{dev:false,users:[this.row(s.name,me)]};
     }
     if(act==='edit'){
