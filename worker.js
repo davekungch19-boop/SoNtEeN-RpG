@@ -3,7 +3,7 @@ import { scryptSync, randomBytes } from 'node:crypto';
 import game from './index.html';
 import admin from './admin.html';
 
-const FIELD={lv:[1,67000]};for(const k of['gold','gem','sp','str','vit','mag','ten','dex','luk','cdm'])FIELD[k]=[0,1e15];
+const FIELD={lv:[1,67000]};for(const k of['gold','gem','sp','str','vit','mag','ten','dex','luk','cdm'])FIELD[k]=[0,1e100];FIELD.lv=[1,1e100];
 const BASE=['lv','gold','gem','sp'],RANGE={'':250,mage:400},SPECIAL=['s16','s17','a16','a17'];
 const banned=u=>!!u.banned&&(!u.until||Date.now()<u.until),rank=id=>/17$/.test(id)?2:/16$/.test(id)?1:0;
 const worn=(u,id)=>SPECIAL.includes(id)&&!(u.grants||[]).includes(id)?'':id||'';
@@ -81,10 +81,11 @@ export class Game extends DurableObject {
     }
     if(act==='edit'){
       if(!s.dev&&!(me?.admin&&name===s.name))fail('ไม่มีสิทธิ์');
-      const u=this.user(name),{field,delta}=b;if(!u.save)fail('ผู้เล่นยังไม่มีเซฟ');
-      if(!Object.hasOwn(FIELD,field)||!Number.isInteger(delta))fail('ข้อมูลไม่ถูกต้อง');
-      const[lo,hi]=FIELD[field];u.save[field]=Math.min(hi,Math.max(lo,(u.save[field]||0)+delta));if(field==='lv')u.save.exp=0;
-      u.ops=[...u.ops,{rev:++u.rev,field,delta}].slice(-500);this.put(name,u);return this.row(name,u);
+      const u=this.user(name),{field,set}=b;let{delta}=b;if(!u.save)fail('ผู้เล่นยังไม่มีเซฟ');
+      if(!Object.hasOwn(FIELD,field)||!(Number.isFinite(delta)||Number.isFinite(set)))fail('ข้อมูลไม่ถูกต้อง');
+      const[lo]=FIELD[field],hi=s.dev?1e100:field==='lv'?67000:1e15,old=u.save[field]||0;
+      const val=Math.floor(Math.min(s.dev?hi:Math.max(hi,old),Math.max(lo,Number.isFinite(set)?set:old+delta)));u.save[field]=val;if(field==='lv')u.save.exp=0;
+      u.ops=[...u.ops,{rev:++u.rev,field,set:val}].slice(-500);this.put(name,u);return this.row(name,u);
     }
     if(act==='setgap'){if(!s.dev)fail('เฉพาะ dev');const g=Math.max(0,Math.min(67000,Math.floor(+b.gap)||0));this.kv.put('gap',g);return{gap:g}}
     if(act==='ban'||act==='delete'||act==='resetpw'){
@@ -104,7 +105,7 @@ export class Game extends DurableObject {
     }
     if(act==='give'){
       if(!s.dev)fail('เฉพาะ dev');const u=this.user(name),{item,value}=b;if(!u.save)fail('ผู้เล่นยังไม่มีเซฟ');if(!/^[sa]([1-9]|1[0-7])$/.test(item))fail('ไม่มีของนี้');
-      u.grants=(u.grants||[]).filter(i=>i!==item);const own=(u.save.own||[]).filter(i=>i!==item);if(value){u.grants.push(item);own.push(item)}u.save.own=own;u.save.sw=worn(u,u.save.sw);u.save.am=worn(u,u.save.am);
+      u.grants=(u.grants||[]).filter(i=>i!==item);const own=(u.save.own||[]).filter(i=>i!==item);if(value){u.grants.push(item);own.push(item);u.save[item[0]==='s'?'sw':'am']=item}u.save.own=own;u.save.sw=worn(u,u.save.sw);u.save.am=worn(u,u.save.am);
       u.ops=[...u.ops,{rev:++u.rev,field:'item',item,value:!!value}].slice(-500);this.put(name,u);return this.row(name,u);
     }
     if(act==='announce'){
