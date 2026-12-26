@@ -5,7 +5,7 @@ input,select,button{font:inherit;padding:10px;border-radius:10px;border:1px soli
 .g{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.g button{padding:6px;border-color:#2c1d4d;font-size:12px}.g b{display:block;font-size:15px}.g .on{border-color:#ffd36a;background:#33204f}
 .red{border-color:#ff4d6d;color:#ff8fa3}.ok{color:#3dff6e}#sheet{position:fixed;inset:0;background:#10091f;overflow:auto;padding:12px}#sheet>div{max-width:536px;margin:auto}[hidden]{display:none!important}
 #msg{position:fixed;left:12px;right:12px;bottom:10px;text-align:center;background:#4a2c7a;border-radius:10px;padding:8px;z-index:5}#msg:empty{display:none}summary{padding:8px 0;color:#a99cc8}</style></head><body>
-<h2>แผงควบคุมผู้เล่น <small>v8</small></h2>
+<h2>แผงควบคุมผู้เล่น <small>v9</small></h2>
 <div id="lg"><input class="w" id="n" placeholder="ชื่อ" autocapitalize="off"><input class="w" id="p" type="password" placeholder="รหัสผ่าน"><button class="w" id="go">เข้าสู่ระบบ</button></div>
 <div id="main" hidden><div class="row"><input id="at" placeholder="ข้อความประกาศ" maxlength="120"><button id="an" style="flex:0">ประกาศ</button></div><div class="row"><input id="q" placeholder="ค้นหาชื่อ"><button id="re" style="flex:0">⟳</button></div><p id="sum"></p><div id="list"></div>
 <details id="set"><summary>ตั้งค่าค่าหัว</summary>เป้าหมายเลเวลต่ำกว่าได้ไม่เกิน<div class="row"><input id="gap" type="number" min="0"><button id="sg">บันทึก</button></div></details></div>
@@ -18,13 +18,13 @@ const fmt=n=>{if(n>=1e18)return n.toExponential(2).replace('+','');let i=0;while
 function parse(t){if(/^\s*\d+(\.\d+)?e\d+\s*$/i.test(t))return Math.min(1e100,+t);const m=/^\s*([\d.]+)\s*(k|m|b|t|qa)?\s*$/i.exec(t);if(!m)return NaN;return Math.min(1e100,Math.floor(+m[1]*1000**(m[2]?['k','m','b','t','qa'].indexOf(m[2].toLowerCase())+1:0)))}
 let timer;function say(t){$('#msg').textContent=t;clearTimeout(timer);timer=setTimeout(()=>$('#msg').textContent='',4000)}
 async function api(a,d){const r=await fetch('/api/'+a,{method:'POST',body:JSON.stringify({token,...d})}),j=await r.json();if(!r.ok)throw new Error(j.error);return j}
-const tags=u=>(u.admin?' <b class="ok">✔</b>':'')+(u.banned?` <b style="color:#ff4d6d">แบน${u.days?' '+u.days+' วัน':' ถาวร'}</b>`:'');
+const tags=u=>(u.admin?' <b class="ok">✔</b>':'')+(u.banned?` <b style="color:#ff4d6d">แบน${u.days?' '+u.days+' วัน':' ถาวร'}${u.reason?' ('+u.reason+')':''}</b>`:'');
 function list(){const q=$('#q').value.toLowerCase();$('#sum').textContent=`ผู้สมัคร ${users.length} คน ออนไลน์ ${users.filter(u=>u.online).length} คน`;
 $('#list').innerHTML=users.filter(u=>u.name.toLowerCase().includes(q)).sort((a,b)=>b.online-a.online||b.lv-a.lv).map(u=>`<button class="u" data-u="${u.name}"><span>${u.online?'🟢':'⚪'} ${u.name}${tags(u)}</span><small>Lv ${fmt(u.lv)}</small></button>`).join('')||'ไม่พบผู้เล่น'}
 function sheet(){const u=users.find(x=>x.name===cur);$('#sheet').hidden=!u;if(!u)return;
 $('#sheet>div').innerHTML=`<button data-a="back">‹ กลับ</button><h2>${u.name}${tags(u)}</h2><div class="g">${Object.entries(F).map(([k,t])=>`<button data-k="${k}" class="${k===field?'on':''}">${t}<b>${fmt(u[k])}</b></button>`).join('')}</div>
 ${dev?'<button class="w" data-a="max">MAX ทุกค่า (1e100)</button>':''}<input class="w" id="amt" placeholder="จำนวน ${F[field]} เช่น 500 หรือ 5M"><div class="row"><button data-a="add">+ เพิ่ม</button><button data-a="sub">− ลด</button><button data-a="put">ตั้งเป็น</button></div>
-${dev?`<h2>บัญชี</h2><button class="w" data-a="adm">${u.admin?'ถอนสิทธิ์แอดมิน':'ตั้งเป็นแอดมิน'}</button><input class="w" id="np" placeholder="รหัสใหม่ (6 ตัวขึ้นไป)" autocapitalize="off"><button class="w" data-a="pass">ตั้งรหัสใหม่</button><h2>ของ (ให้/ดึง)</h2><p>มีอยู่: ${u.own.map(i=>(ITEMS.find(x=>x[0]===i)||[i,i])[1]).join(', ')||'-'}</p><div class="row"><select id="it">${ITEMS.map(([i,n])=>`<option value="${i}" ${i===item?'selected':''}>${u.own.includes(i)?'✓ ':''}${n}</option>`).join('')}</select></div><div class="row"><button data-a="give">ให้</button><button data-a="take">ดึงคืน</button></div><input class="w" id="days" type="number" min="0" placeholder="แบนกี่วัน (ว่าง = ถาวร)"><div class="row"><button class="red" data-a="ban">${confirmAct==='ban'?'ยืนยัน?':u.banned?'ปลดแบน':'แบนบัญชี'}</button><button class="red" data-a="del">${confirmAct==='del'?'ยืนยันลบถาวร?':'ลบบัญชี'}</button></div>`:''}`}
+${dev?`<h2>บัญชี</h2><button class="w" data-a="white">${u.white?'ถอน whitelist':'เพิ่ม whitelist (ไม่โดน anti-cheat)'}</button><button class="w" data-a="adm">${u.admin?'ถอนสิทธิ์แอดมิน':'ตั้งเป็นแอดมิน'}</button><input class="w" id="np" placeholder="รหัสใหม่ (6 ตัวขึ้นไป)" autocapitalize="off"><button class="w" data-a="pass">ตั้งรหัสใหม่</button><h2>ของ (ให้/ดึง)</h2><p>มีอยู่: ${u.own.map(i=>(ITEMS.find(x=>x[0]===i)||[i,i])[1]).join(', ')||'-'}</p><div class="row"><select id="it">${ITEMS.map(([i,n])=>`<option value="${i}" ${i===item?'selected':''}>${u.own.includes(i)?'✓ ':''}${n}</option>`).join('')}</select></div><div class="row"><button data-a="give">ให้</button><button data-a="take">ดึงคืน</button></div><input class="w" id="days" type="number" min="0" placeholder="แบนกี่วัน (ว่าง = ถาวร)"><div class="row"><button class="red" data-a="ban">${confirmAct==='ban'?'ยืนยัน?':u.banned?'ปลดแบน':'แบนบัญชี'}</button><button class="red" data-a="del">${confirmAct==='del'?'ยืนยันลบถาวร?':'ลบบัญชี'}</button></div>`:''}`}
 async function load(){try{const r=await api('list');users=r.users;dev=r.dev;$('#lg').hidden=true;$('#main').hidden=false;$('#set').hidden=!dev;if(dev)$('#gap').value=r.gap;list();sheet()}catch(e){if(token)say(e.message)}}
 async function act(a){const u=users.find(x=>x.name===cur),name=cur;
 if(a==='back'){cur='';return sheet()}
@@ -32,6 +32,7 @@ if((a==='ban'&&!u.banned||a==='del')&&confirmAct!==a){confirmAct=a;return sheet(
 if(a==='give'||a==='take'){item=$('#it').value;await api('give',{name,item,value:a==='give'})}
 if(a==='max'){for(const k of Object.keys(F))await api('edit',{name,field:k,set:1e100})}
 if(a==='add'||a==='sub'||a==='put'){const n=parse($('#amt').value);if(!(n>=0))return say('ใส่จำนวนก่อน');await api('edit',{name,field,...(a==='put'?{set:n}:{delta:a==='add'?n:-n})})}
+if(a==='white')await api('white',{name,value:!u.white});
 if(a==='adm')await api('setadmin',{name,value:!u.admin});
 if(a==='pass'){const pass=$('#np').value.trim();await api('setpass',{name,pass});alert('รหัสใหม่ของ '+name+' คือ: '+pass)}
 if(a==='ban')await api('ban',{name,value:!u.banned,days:$('#days').value});
