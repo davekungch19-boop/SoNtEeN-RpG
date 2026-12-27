@@ -52,6 +52,9 @@ button{background:linear-gradient(#4a2c7a,#1c1230);border-color:#c9a45c;box-shad
 <div id="pad"><button data-a="attack" aria-label="โจมตี"><svg viewBox="0 0 24 24"><path d="M5 19L17 7l3-4-4 3L4 18M5 13l6 6"/></svg></button><button data-a="heavy" aria-label="โจมตีหนัก"><svg viewBox="0 0 24 24"><path d="M14 3l7 7-4 4-7-7zM12 12L4 20"/></svg></button><button data-a="skill" aria-label="เวท"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 10-13h-7z"/></svg></button><button data-a="dash" aria-label="พุ่ง"><svg viewBox="0 0 24 24"><path d="M4 5l7 7-7 7M12 5l7 7-7 7"/></svg></button><button data-a="potion" aria-label="ดื่มยา"><svg viewBox="0 0 24 24"><path d="M10 3h4M11 3v5l-5 8q-1 5 6 5t6-5l-5-8V3"/></svg></button><button data-a="interact" aria-label="คุยหรือเก็บ"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H11l-5 4v-4H4z"/></svg></button><button data-a="mpot" aria-label="ดื่มยา MP"><b style="color:#62e8ff">MP</b></button><button data-a="s1"></button><button data-a="s2"></button></div><div id="face"></div>
 <div id="msg"></div><div id="welcome"></div><div id="rot"><h2>หมุนมือถือเป็นแนวนอน</h2><button id="land">เต็มจอแนวนอน</button></div><div id="panel"></div>
 <script>
+(()=>{
+'use strict';
+
 'use strict';
 const $=s=>document.querySelector(s),cv=$('#c'),g=cv.getContext('2d'),T=32,ZW=200,W=ZW*5*T,H=ZW*4*T;
 const rnd=(a,b)=>a+Math.random()*(b-a),dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -418,7 +421,9 @@ try{Object.assign(cfg,JSON.parse(localStorage.getItem('sonteen_cfg'))||{})}catch
 $('#joy').style.setProperty('--j',cfg.joy+'px');resize();if(!load(1))spawn();ART.hero.onload=()=>$('#face').style.backgroundImage=`url("${ART.hero.src}")`;
 title();
 requestAnimationFrame(loop);
-</script><script>
+
+;
+
 'use strict';
 const NET={token:'',name:'',admin:false,rev:0,others:[],busy:false,saving:false};
 async function api(a,d){const r=await fetch('/api/'+a,{method:'POST',keepalive:true,body:JSON.stringify({token:NET.token,...d})}),j=await r.json();if(!r.ok){if(r.status===401){NET.token='';login('บัญชีถูกเข้าใช้จากที่อื่น หรือเซิร์ฟเวอร์รีสตาร์ท')}throw new Error(j.error)}return j}
@@ -444,7 +449,7 @@ tag(NET.name,P.lv,NET.admin,P.x-cx,P.y-cy-48,{pvp:PVP,bounty:NET.bounty})};
 function onSync(r){if(r.dg)dungeon(r.dg);NET.bounty=r.bounty||0;const old=new Map(NET.others.map(o=>[o.name,o]));NET.others=r.players.map(p=>({...p,sx:old.get(p.name)?.sx,sy:old.get(p.name)?.sy}));NET.admin=r.admin;if(r.rev>NET.rev){applyOps(r.ops,r.rev);push()}}
 function socket(){if(NET.sock&&NET.sock.readyState<2)return NET.sock;if(Date.now()-(NET.tried||0)<5000)return null;NET.tried=Date.now();const w=new WebSocket(location.origin.replace(/^http/,'ws')+'/api/ws?token='+NET.token);w.onmessage=e=>{const r=JSON.parse(e.data);if(r.pv)hurt(r.pv);else if(r.note)say(r.note);else if(r.ann)announce(r.ann);else if(r.inv||r.duel||r.end!==undefined)social(r);else onSync(r)};w.onclose=e=>{if(e.code===4002&&w===NET.sock&&NET.token){NET.token='';login(e.reason);return}if(e.code===4001&&w===NET.sock&&NET.token){NET.token='';login('ถูกออกจากระบบ กรุณาเข้าสู่ระบบใหม่')}};return NET.sock=w}
 let sent='',sentAt=0;
-setInterval(async()=>{if(!NET.token||NET.busy||document.hidden)return;const d={x:Math.round(P.x),y:Math.round(P.y),lv:P.lv,rev:NET.rev,pvp:PVP,job:P.job,sw:P.sw,am:P.am,atk:Math.round(atk()),mhp:maxHp()};
+setInterval(async()=>{if(!NET.token||NET.busy||document.hidden)return;const d={s:Object.fromEntries(['lv','gold','gem','sp','str','vit','mag','ten','dex','luk','cdm'].map(k=>[k,P[k]||0])),x:Math.round(P.x),y:Math.round(P.y),lv:P.lv,rev:NET.rev,pvp:PVP,job:P.job,sw:P.sw,am:P.am,atk:Math.round(atk()),mhp:maxHp()};
 if(NET.ws){const w=socket(),m=JSON.stringify(d);if(w&&w.readyState===1&&(PVP||m!==sent||Date.now()-sentAt>2000)){w.send(m);sent=m;sentAt=Date.now()}return}
 NET.busy=true;try{onSync(await api('sync',d))}catch(e){}NET.busy=false},500);
 document.head.insertAdjacentHTML('beforeend','<style>#panel input:not([type]),#panel input[type=password]{width:260px;margin:4px;padding:10px;font-size:16px;border-radius:8px;border:1px solid #c9a45c;background:#10091f;color:#fff;user-select:text;-webkit-user-select:text}#le{color:#ff8fb0;background:none}</style>');
@@ -519,5 +524,7 @@ let dgId=0;function dungeon(d){if(d.id===dgId)return;dgId=d.id;portal={x:d.x,y:d
 const MINCD={attack:.2,heavy:1.4,skill:2,s1:4,s2:11,dash:1},used={},fast=[],act4=act;
 act=function(a){const ready=!((cd[a]||0)>0);act4(a);if(!(a in MINCD)||!ready||!(cd[a]>0))return;const now=performance.now();if(now-(used[a]||-1e9)<MINCD[a]*700){fast.push(now);while(fast[0]<now-30000)fast.shift();if(fast.length>=6&&NET.sock&&NET.sock.readyState===1)NET.sock.send('{"spam":1}')}used[a]=now};
 login();
+
+})();
 </script>
 </body></html>

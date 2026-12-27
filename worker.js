@@ -3,6 +3,7 @@ import { scryptSync, randomBytes } from 'node:crypto';
 import game from './index.html';
 import admin from './admin.html';
 
+const PTS=['sp','str','vit','mag','ten','dex','luk','cdm'],pts=s=>PTS.reduce((t,k)=>t+(+s[k]||0),0),excess=s=>Math.max(0,pts(s)-6*(s.lv-1));
 const FIELD={lv:[1,67000]};for(const k of['gold','gem','sp','str','vit','mag','ten','dex','luk','cdm'])FIELD[k]=[0,1e100];FIELD.lv=[1,1e100];
 const BASE=['lv','gold','gem','sp'],RANGE={'':250,mage:400},NEED=[1,10,20,30,300,1200,100,200,500,700,900,1500,1800,2000],SPECIAL=['s16','s17','a16','a17'];
 const banned=u=>!!u.banned&&(!u.until||Date.now()<u.until),rank=id=>/17$/.test(id)?2:/16$/.test(id)?1:0;
@@ -49,6 +50,13 @@ export class Game extends DurableObject {
     if(a.length<=30)return;this.kv.put('ip:'+ip,now+3*864e5);const made=new Set(a.map(r=>r[1]));
     for(const[n,u]of[...this.users])if((u.ip===ip||made.has(n))&&!u.admin&&!u.dev&&!u.white)this.drop(n);
     this.kv.delete('reg:'+ip);fail('สมัครถี่เกินไป เครือข่ายนี้ถูกแบน 3 วัน')}
+  // เทียบค่าที่เครื่องผู้เล่นส่งมากับค่าที่เซิร์ฟเวอร์เก็บไว้
+  audit(name,u,n){if(u.admin||u.white)return false;const p=u.save||{lv:1,gold:50,gem:0};
+    if(u.base===undefined){u.base=u.save?excess(u.save):0;this.put(name,u)}
+    const boost=u.save?.boost?.until>Date.now()?u.save.boost.x:1;
+    const why=['lv','gold','gem',...PTS].some(k=>n[k]<0)?'ค่าติดลบ':n.lv>67000&&n.lv>p.lv?'เลเวลเกิน 67,000':n.lv-p.lv>10000*boost?'เลเวลเพิ่มเร็วผิดปกติ':
+      pts(n)>(6*(n.lv-1)+u.base)*(1+1e-9)+1?'สเตตัส/แต้มเกินที่ได้จริง':n.gem-p.gem>500?'เพชรเพิ่มผิดปกติ':n.gold-p.gold>5e7+n.lv*2e5?'เงินเพิ่มผิดปกติ':'';
+    return !!why&&this.cheat(name,why)&&why}
   user(n){return this.users.get(n)||fail('ไม่พบบัญชี')}
   session(name,dev){
     for(const[k,v]of this.kv.list({prefix:'s:'}))if(v.name===name&&v.dev===dev)this.kv.delete(k);
@@ -102,6 +110,7 @@ export class Game extends DurableObject {
       const sv=b.save,now=Date.now();
       const had=u.save?.own||[],bad=(Array.isArray(sv.own)?sv.own:[]).find(i=>!had.includes(i)&&!(u.grants||[]).includes(i)&&(SPECIAL.includes(i)||i==='s15'||i==='a15'||sv.lv<(NEED[+i.slice(1)-1]||1)));
       if(bad){u.banned=true;u.until=now+3*864e5;u.reason='เสกดาบ/ชุด';this.put(s.name,u);this.kick(s.name,4002,'ถูกแบน 3 วัน: เสกดาบ/ชุด');fail('ถูกแบน 3 วัน: เสกดาบ/ชุด')}
+      const caught=this.audit(s.name,u,sv);if(caught)fail('ถูกแบน 3 วัน: '+caught);
       const prev=u.save?.lv??1,gain=sv.lv-prev,boost=u.save?.boost?.until>now?u.save.boost.x:1;
       if(gain>0){u.gains=(u.gains||[]).filter(g=>now-g[0]<60000);u.gains.push([now,gain]);
         const why=sv.lv>67000?'เลเวลเกิน 67,000':u.gains.reduce((t,g)=>t+g[1],0)>10000*boost?'เลเวลเพิ่มเร็วผิดปกติ':'';
@@ -135,7 +144,7 @@ export class Game extends DurableObject {
       const u=this.user(name),{field,set}=b;let{delta}=b;if(!u.save)fail('ผู้เล่นยังไม่มีเซฟ');
       if(!Object.hasOwn(FIELD,field)||!(Number.isFinite(delta)||Number.isFinite(set)))fail('ข้อมูลไม่ถูกต้อง');
       const[lo]=FIELD[field],hi=s.dev?1e100:field==='lv'?67000:1e15,old=u.save[field]||0;
-      const val=Math.floor(Math.min(s.dev?hi:Math.max(hi,old),Math.max(lo,Number.isFinite(set)?set:old+delta)));u.save[field]=val;if(field==='lv')u.save.exp=0;
+      const val=Math.floor(Math.min(s.dev?hi:Math.max(hi,old),Math.max(lo,Number.isFinite(set)?set:old+delta)));u.save[field]=val;if(field==='lv')u.save.exp=0;u.base=excess(u.save);
       u.ops=[...u.ops,{rev:++u.rev,field,set:val}].slice(-500);this.put(name,u);return this.row(name,u);
     }
     if(act==='setgap'){if(!s.dev)fail('เฉพาะ dev');const g=Math.max(0,Math.min(67000,Math.floor(+b.gap)||0));this.kv.put('gap',g);return{gap:g}}
@@ -212,6 +221,7 @@ export class Game extends DurableObject {
   webSocketMessage(ws,msg){
     try{
       if(ws.readyState!==1)return;const d=JSON.parse(msg),a=ws.deserializeAttachment(),u=this.users.get(a.name);if(!u)return;
+      if(d.s&&d.rev===u.rev&&this.audit(a.name,u,d.s))return;
       if(d.spam){this.cheat(a.name,'ใช้สกิล/พุ่งรัวไม่มีคูลดาวน์');return}
       if(d.far){this.strike(a.name,'far',3,'โจมตีไกลผิดปกติ');return}
       if(d.ask||d.acc||d.leave||d.dg!==undefined)return this.social(ws,a,d);
