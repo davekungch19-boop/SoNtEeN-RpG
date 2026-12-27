@@ -145,7 +145,7 @@ export class Game extends DurableObject {
     if(act==='setgap'){if(!s.dev)fail('เฉพาะ dev');const g=Math.max(0,Math.min(67000,Math.floor(+b.gap)||0));this.kv.put('gap',g);return{gap:g}}
     if(act==='bulkdelete'){
       if(!s.dev)fail('เฉพาะ dev');
-      if(!Array.isArray(b.names)||!b.names.length||b.names.length>100)fail('เลือกบัญชีได้ 1-100 บัญชี');
+      if(!Array.isArray(b.names)||!b.names.length||b.names.length>1500)fail('เลือกบัญชีได้ 1-1,500 บัญชีต่อครั้ง');
       const names=[...new Set(b.names.filter(n=>typeof n==='string'&&n.length<=32))];let deleted=0;
       for(const n of names){if(n===DEV)continue;if(!this.users.has(n))continue;this.kick(n,4002,'บัญชีถูกลบโดยผู้ดูแล');this.users.delete(n);this.kv.delete('u:'+n);deleted++}
       return{ok:true,deleted};
