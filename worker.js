@@ -4,6 +4,8 @@ import game from './index.html';
 import admin from './admin.html';
 
 const PTS=['sp','str','vit','mag','ten','dex','luk','cdm'],pts=s=>PTS.reduce((t,k)=>t+(+s[k]||0),0),excess=s=>Math.max(0,pts(s)-6*(s.lv-1));
+const SP=[500,3000,10000,30000,181500,721500,...[100,200,500,700,900,1500,1800,2000].map(L=>(2*L+5)*300)],AP=[400,2500,9000,28000,163350,649350,...SP.slice(6).map(v=>Math.round(v*.9))];
+const price=id=>(id[0]==='s'?SP:AP)[+String(id).slice(1)-1]||0;
 const FIELD={lv:[1,67000]};for(const k of['gold','gem','sp','str','vit','mag','ten','dex','luk','cdm'])FIELD[k]=[0,1e100];FIELD.lv=[1,1e100];
 const BASE=['lv','gold','gem','sp'],RANGE={'':250,mage:400},NEED=[1,10,20,30,300,1200,100,200,500,700,900,1500,1800,2000],SPECIAL=['s16','s17','a16','a17'];
 const banned=u=>!!u.banned&&(!u.until||Date.now()<u.until),rank=id=>/17$/.test(id)?2:/16$/.test(id)?1:0;
@@ -50,12 +52,23 @@ export class Game extends DurableObject {
     if(a.length<=30)return;this.kv.put('ip:'+ip,now+3*864e5);const made=new Set(a.map(r=>r[1]));
     for(const[n,u]of[...this.users])if((u.ip===ip||made.has(n))&&!u.admin&&!u.dev&&!u.white)this.drop(n);
     this.kv.delete('reg:'+ip);fail('สมัครถี่เกินไป เครือข่ายนี้ถูกแบน 3 วัน')}
-  // เทียบค่าที่เครื่องผู้เล่นส่งมากับค่าที่เซิร์ฟเวอร์เก็บไว้
-  audit(name,u,n){if(u.admin||u.white)return false;const p=u.save||{lv:1,gold:50,gem:0};
-    if(u.base===undefined){u.base=u.save?excess(u.save):0;this.put(name,u)}
-    const boost=u.save?.boost?.until>Date.now()?u.save.boost.x:1;
-    const why=['lv','gold','gem',...PTS].some(k=>n[k]<0)?'ค่าติดลบ':n.lv>67000&&n.lv>p.lv?'เลเวลเกิน 67,000':n.lv-p.lv>10000*boost?'เลเวลเพิ่มเร็วผิดปกติ':
-      pts(n)>(6*(n.lv-1)+u.base)*(1+1e-9)+1?'สเตตัส/แต้มเกินที่ได้จริง':n.gem-p.gem>500?'เพชรเพิ่มผิดปกติ':n.gold-p.gold>5e7+n.lv*2e5?'เงินเพิ่มผิดปกติ':'';
+  // โควตาการเติบโต: สะสมตามเวลาจริง ไม่ใช่ต่อจำนวนครั้งที่เซฟ
+  budget(u,n){const p=u.save,now=Date.now(),sec=(now-(u.at||now))/1000,boost=(p.boost?.until>now?p.boost.x:1)*(n.sw==='s15'&&n.am==='a15'?10:1);
+    const caps={lv:[(300+p.lv*.05)*boost,(2+p.lv*.001)*boost],gold:[2e6+p.lv*5000,2e4+p.lv*100],gem:[200,.5]};
+    // ของใหม่และการตีบวกนับเป็นเงินที่ต้องหามาได้
+    let spent=(Array.isArray(n.own)?n.own:[]).filter(x=>!(p.own||[]).includes(x)&&!(u.grants||[]).includes(x)).reduce((t,x)=>t+price(x),0);
+    for(const[k,c]of[['wp',60],['ar',50]])for(let l=(+p[k]||0)+1;l<=Math.min(15,+n[k]||0);l++)spent+=l*l*c;
+    const use={lv:n.lv-p.lv,gold:n.gold-p.gold+spent,gem:n.gem-p.gem},left={};
+    for(const k in caps){const[cap,rate]=caps[k];left[k]=Math.min(cap,(u.bud?.[k]??cap)+rate*sec)-Math.max(0,use[k]||0)}
+    return{left,now}}
+  audit(name,u,n){if(u.admin||u.white)return false;
+    let why='';
+    if(!u.save){ // เซฟแรกต้องเป็นตัวละครใหม่เท่านั้น
+      if(n.lv!==1||n.gold>50||n.gem>0||pts(n)>0||n.wp>0||n.ar>0||n.own?.length)why='เซฟแรกไม่ใช่ตัวละครใหม่';u.base=0}
+    else{if(u.base===undefined){u.base=excess(u.save);this.put(name,u)}
+      const{left}=this.budget(u,n);
+      why=['lv','gold','gem','wp','ar',...PTS].some(k=>n[k]<0)?'ค่าติดลบ':(n.wp>15&&n.wp>u.save.wp)||(n.ar>15&&n.ar>u.save.ar)?'ตีบวกเกินเพดาน':n.lv>67000&&n.lv>u.save.lv?'เลเวลเกิน 67,000':
+        pts(n)>(6*(n.lv-1)+u.base)*(1+1e-9)+1?'สเตตัส/แต้มเกินที่ได้จริง':left.lv<0?'เลเวลเพิ่มเร็วผิดปกติ':left.gem<0?'เพชรเพิ่มผิดปกติ':left.gold<0?'เงินเพิ่มผิดปกติ':''}
     return !!why&&this.cheat(name,why)&&why}
   user(n){return this.users.get(n)||fail('ไม่พบบัญชี')}
   session(name,dev){
@@ -115,7 +128,7 @@ export class Game extends DurableObject {
       if(gain>0){u.gains=(u.gains||[]).filter(g=>now-g[0]<60000);u.gains.push([now,gain]);
         const why=sv.lv>67000?'เลเวลเกิน 67,000':u.gains.reduce((t,g)=>t+g[1],0)>10000*boost?'เลเวลเพิ่มเร็วผิดปกติ':'';
         if(why&&this.cheat(s.name,why))fail('ถูกแบน 3 วัน: '+why)}
-      u.savedAt=now;if(Array.isArray(sv.own)){sv.own=sv.own.filter(i=>!SPECIAL.includes(i)||(u.grants||[]).includes(i));sv.sw=worn(u,sv.sw);sv.am=worn(u,sv.am)}u.save=sv;this.put(s.name,u);return{ok:true,rev:u.rev};
+      u.savedAt=now;if(u.save){const q=this.budget(u,sv);u.bud=q.left}u.at=now;if(Array.isArray(sv.own)){sv.own=sv.own.filter(i=>!SPECIAL.includes(i)||(u.grants||[]).includes(i));sv.sw=worn(u,sv.sw);sv.am=worn(u,sv.am)}u.save=sv;this.put(s.name,u);return{ok:true,rev:u.rev};
     }
     if(act==='pull'){const u=this.user(s.name),n=b.n===10?10:1;if(!u.save||(u.save.gem||0)<n*10)fail('เพชรไม่พอ (กดบันทึกก่อน)');
       const got=[],ops=[],op=o=>{const x={rev:++u.rev,...o};u.ops.push(x);ops.push(x)},set=(f,v)=>{u.save[f]=v;op({field:f,set:v})};
