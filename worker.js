@@ -23,18 +23,6 @@ export class Game extends DurableObject {
   constructor(ctx,env){super(ctx,env);this.kv=ctx.storage.kv;this.users=new Map();this.tries=new Map();
     for(const[k,v]of this.kv.list({prefix:'u:'}))this.users.set(k.slice(2),v)}
   put(n,u){this.users.set(n,u);this.kv.put('u:'+n,u)}
-  ipBlocked(ip){const v=this.kv.get('ip:'+ip);if(!v)return false;if(typeof v==='object'&&v.until&&Date.now()>v.until){this.kv.delete('ip:'+ip);return false}return true}
-  registerGuard(ip){
-    if(!ip)return;
-    const now=Date.now(),key='regip:'+ip;
-    const recent=(this.kv.get(key)||[]).filter(t=>now-t<300000);
-    if(recent.length>=30){
-      this.kv.put('ip:'+ip,{until:0,reason:'สมัครเกิน 30 บัญชีภายใน 5 นาที'});
-      for(const [n,u] of this.users)if(u.ip===ip){u.review=true;u.reviewReason='IP สมัครเกิน 30 บัญชีใน 5 นาที';this.put(n,u)}
-      fail('เครือข่ายนี้ถูกระงับการสมัคร เนื่องจากสมัครเกิน 30 บัญชีใน 5 นาที');
-    }
-    recent.push(now);this.kv.put(key,recent);
-  }
   kick(n){for(const[k,v]of this.kv.list({prefix:'s:'}))if(v.name===n&&!v.dev)this.kv.delete(k);for(const ws of this.ctx.getWebSockets())if(ws.deserializeAttachment().name===n)ws.close(4001,'kick')}
   // Anti-cheat: แบน 3 วัน (ยกเว้นแอดมินและ whitelist)
   cheat(name,reason){const u=this.users.get(name);if(!u||u.admin||u.white)return false;
@@ -54,6 +42,13 @@ export class Game extends DurableObject {
       const m=JSON.stringify({ann:{by:'ดันเจี้ยน',text:(mates.length>1?'ปาร์ตี้ '+mates.join(', '):a.name)+' เคลียร์ได้ '+Math.floor(d.dg)+' wave'}});for(const w of this.ctx.getWebSockets())if(w.readyState===1)w.send(m)}}
   // ดันเจี้ยนร่วมทั้งเซิร์ฟ เกิดทุก 5 นาที
   dg(){const now=Date.now();if(!this.gate||now>this.gate.end){const Z=200*32;this.gate={id:now,end:now+3e5,x:Math.floor(Math.random()*5)*Z+Z/2+Math.round(Math.random()*1600-800),y:Math.floor(Math.random()*4)*Z+Z/2+300}}return{id:this.gate.id,x:this.gate.x,y:this.gate.y}}
+  ipBanned(ip){const t=ip&&this.kv.get('ip:'+ip);return t===1||t>Date.now()}
+  drop(n){this.kick(n);this.users.delete(n);this.kv.delete('u:'+n)}
+  // สมัครเกิน 30 ไอดีใน 5 นาที: แบน IP 3 วัน และลบไอดีจาก IP นั้น (ยกเว้นแอดมิน/dev/whitelist)
+  spam(ip,name){if(!ip)return;const now=Date.now(),a=(this.kv.get('reg:'+ip)||[]).filter(r=>now-r[0]<3e5);a.push([now,name]);this.kv.put('reg:'+ip,a);
+    if(a.length<=30)return;this.kv.put('ip:'+ip,now+3*864e5);const made=new Set(a.map(r=>r[1]));
+    for(const[n,u]of[...this.users])if((u.ip===ip||made.has(n))&&!u.admin&&!u.dev&&!u.white)this.drop(n);
+    this.kv.delete('reg:'+ip);fail('สมัครถี่เกินไป เครือข่ายนี้ถูกแบน 3 วัน')}
   user(n){return this.users.get(n)||fail('ไม่พบบัญชี')}
   session(name,dev){
     for(const[k,v]of this.kv.list({prefix:'s:'}))if(v.name===name&&v.dev===dev)this.kv.delete(k);
@@ -63,7 +58,7 @@ export class Game extends DurableObject {
     for(const[k,v]of this.kv.list({prefix:'s:'}))if(v.name===name&&!v.dev)this.kv.delete(k);
     for(const ws of this.ctx.getWebSockets())if(ws.readyState===1&&ws.deserializeAttachment().name===name)ws.close(code,reason)}
   players(me){const out=[],mine=this.sock(me)?.deserializeAttachment().party;for(const ws of this.ctx.getWebSockets()){const p=ws.deserializeAttachment();if(p.name!==me&&ws.readyState===1&&Date.now()-p.t<6000)out.push({mate:!!mine&&p.party===mine,name:p.name,x:p.x,y:p.y,lv:p.lv,pvp:p.pvp,hp:p.hp??1,bounty:this.users.get(p.name)?.bounty||0,admin:!!this.users.get(p.name)?.admin})}return out}
-  row(n,u){const online=this.ctx.getWebSockets().some(ws=>ws.deserializeAttachment().name===n&&ws.readyState===1);return{name:n,sus:u.sus||0,review:!!u.review,reviewReason:u.reviewReason||'',ipban:!!(u.ip&&this.ipBlocked(u.ip)),isdev:!!u.dev,white:!!u.white,reason:banned(u)?u.reason||'':'',banned:banned(u),days:banned(u)&&u.until?Math.ceil((u.until-Date.now())/864e5):0,own:u.save?.own||[],admin:u.admin,online,lv:u.save?.lv??1,gold:u.save?.gold??0,gem:u.save?.gem??0,sp:u.save?.sp??0,...Object.fromEntries(['str','vit','mag','ten','dex','luk','cdm'].map(k=>[k,u.save?.[k]??0])),bounty:u.bounty||0}}
+  row(n,u){const online=this.ctx.getWebSockets().some(ws=>ws.deserializeAttachment().name===n&&ws.readyState===1);return{name:n,sus:u.sus||0,ipban:this.ipBanned(u.ip),isdev:!!u.dev,white:!!u.white,reason:banned(u)?u.reason||'':'',banned:banned(u),days:banned(u)&&u.until?Math.ceil((u.until-Date.now())/864e5):0,own:u.save?.own||[],admin:u.admin,online,lv:u.save?.lv??1,gold:u.save?.gold??0,gem:u.save?.gem??0,sp:u.save?.sp??0,...Object.fromEntries(['str','vit','mag','ten','dex','luk','cdm'].map(k=>[k,u.save?.[k]??0])),bounty:u.bounty||0}}
 
   async fetch(req){
     const url=new URL(req.url),act=url.pathname.slice(5);
@@ -88,18 +83,17 @@ export class Game extends DurableObject {
       if(!/^[A-Za-z0-9_ก-๙]{3,16}$/.test(name||''))fail('ชื่อต้องยาว 3-16 ตัว ห้ามเว้นวรรคหรืออักขระพิเศษ');
       if(typeof pass!=='string'||pass.length<6||pass.length>64)fail('รหัสผ่านต้องยาว 6 ตัวขึ้นไป');
       if([DEV,...this.users.keys()].some(n=>n.toLowerCase()===name.toLowerCase()))fail('ชื่อนี้ถูกใช้แล้ว');
-      if(this.ipBlocked(ip))fail('เครือข่ายนี้ถูกแบน');
-      this.registerGuard(ip);
-      const salt=randomBytes(16).toString('hex');this.put(name,{salt,hash:hash(pass,salt),id:randomBytes(8).toString('hex'),admin:false,save:null,rev:0,ops:[],ip:ip||'',review:false});
+      const salt=randomBytes(16).toString('hex');this.put(name,{salt,hash:hash(pass,salt),id:randomBytes(6).toString('hex'),admin:false,id:randomBytes(8).toString('hex'),save:null,rev:0,ops:[]});
+      this.spam(ip,name);
       act='login';
     }
-    if((act==='login'||act==='register')&&name!==DEV&&this.ipBlocked(ip))fail('เครือข่ายนี้ถูกแบน');
+    if((act==='login'||act==='register')&&name!==DEV&&this.ipBanned(ip))fail('เครือข่ายนี้ถูกแบน');
     if(act==='login'){
       const k=ip+'|'+name,r=this.tries.get(k)||{n:0,t:0};if(r.n>=8&&Date.now()-r.t<60000)fail('ลองผิดหลายครั้ง รอ 1 นาที');
       const bad=()=>{this.tries.set(k,{n:r.n+1,t:Date.now()});fail('ชื่อหรือรหัสผ่านไม่ถูกต้อง')};
       if(typeof pass!=='string'||typeof name!=='string')bad();
       if(name===DEV){if(!this.env.DEV_PASS||pass!==this.env.DEV_PASS)bad();return{token:this.session(name,true),name,dev:true}}
-      const u=this.users.get(name);if(!u||hash(pass,u.salt)!==u.hash)bad();if(ip&&u.ip!==ip){u.ip=ip;this.put(name,u)}if(banned(u))fail('บัญชีนี้ถูกแบน'+(u.until?' อีก '+Math.ceil((u.until-Date.now())/864e5)+' วัน':''));
+      const u=this.users.get(name);if(!u||hash(pass,u.salt)!==u.hash)bad();if(ip&&u.ip!==ip){u.ip=ip;this.put(name,u)}if(banned(u))fail((u.reason?'['+u.reason+'] ':'')+'บัญชีนี้ถูกแบน'+(u.until?' อีก '+Math.ceil((u.until-Date.now())/864e5)+' วัน':''));
       return{id:u.id||'',token:this.session(name,false),name,admin:u.admin,id:u.id,save:u.save,rev:u.rev,ws:true};
     }
     if(act==='save'){
@@ -108,8 +102,10 @@ export class Game extends DurableObject {
       const sv=b.save,now=Date.now();
       const had=u.save?.own||[],bad=(Array.isArray(sv.own)?sv.own:[]).find(i=>!had.includes(i)&&!(u.grants||[]).includes(i)&&(SPECIAL.includes(i)||i==='s15'||i==='a15'||sv.lv<(NEED[+i.slice(1)-1]||1)));
       if(bad){u.banned=true;u.until=now+3*864e5;u.reason='เสกดาบ/ชุด';this.put(s.name,u);this.kick(s.name,4002,'ถูกแบน 3 วัน: เสกดาบ/ชุด');fail('ถูกแบน 3 วัน: เสกดาบ/ชุด')}
-      if(u.save){const boost=sv.sw==='s15'&&sv.am==='a15'?10:1,max=(300+30*(now-(u.savedAt||now))/1000)*boost;
-        if(sv.lv-u.save.lv>max&&this.cheat(s.name,'เลเวลขึ้นผิดปกติ'))fail('บัญชีถูกแบน 3 วัน: เลเวลขึ้นผิดปกติ')}
+      const prev=u.save?.lv??1,gain=sv.lv-prev,boost=u.save?.boost?.until>now?u.save.boost.x:1;
+      if(gain>0){u.gains=(u.gains||[]).filter(g=>now-g[0]<60000);u.gains.push([now,gain]);
+        const why=sv.lv>67000?'เลเวลเกิน 67,000':u.gains.reduce((t,g)=>t+g[1],0)>10000*boost?'เลเวลเพิ่มเร็วผิดปกติ':'';
+        if(why&&this.cheat(s.name,why))fail('ถูกแบน 3 วัน: '+why)}
       u.savedAt=now;if(Array.isArray(sv.own)){sv.own=sv.own.filter(i=>!SPECIAL.includes(i)||(u.grants||[]).includes(i));sv.sw=worn(u,sv.sw);sv.am=worn(u,sv.am)}u.save=sv;this.put(s.name,u);return{ok:true,rev:u.rev};
     }
     if(act==='pull'){const u=this.user(s.name),n=b.n===10?10:1;if(!u.save||(u.save.gem||0)<n*10)fail('เพชรไม่พอ (กดบันทึกก่อน)');
@@ -121,7 +117,7 @@ export class Game extends DurableObject {
       u.ops=u.ops.slice(-500);this.put(s.name,u);return{got,ops,rev:u.rev};}
     const me=this.users.get(s.name),root=s.dev;
     if(act==='redeem'){const u=this.user(s.name),key='code:'+String(b.code||'').toUpperCase(),c=this.kv.get(key);
-      if(!c||!u.save)fail('ไม่พบโค้ด');if(c.used.includes(s.name))fail('ใช้โค้ดนี้แล้ว');if(c.used.length>=c.uses)fail('โค้ดเต็มแล้ว');c.used.push(s.name);this.kv.put(key,c);
+      if(!c||!u.save)fail('ไม่พบโค้ด');if(c.off)fail('โค้ดถูกปิดแล้ว');if(c.used.includes(s.name))fail('ใช้โค้ดนี้แล้ว');if(c.used.length>=c.uses)fail('โค้ดเต็มแล้ว');c.used.push(s.name);this.kv.put(key,c);
       const ops=[],op=o=>{const x={rev:++u.rev,...o};u.ops.push(x);ops.push(x)};
       for(const f of['gold','gem'])if(c[f]){u.save[f]+=c[f];op({field:f,set:u.save[f]})}
       if(c.item){u.save.own=[...new Set([...(u.save.own||[]),c.item])];u.grants=[...new Set([...(u.grants||[]),c.item])];u.save[c.item[0]==='s'?'sw':'am']=c.item;op({field:'item',item:c.item,value:true})}
@@ -143,17 +139,10 @@ export class Game extends DurableObject {
       u.ops=[...u.ops,{rev:++u.rev,field,set:val}].slice(-500);this.put(name,u);return this.row(name,u);
     }
     if(act==='setgap'){if(!s.dev)fail('เฉพาะ dev');const g=Math.max(0,Math.min(67000,Math.floor(+b.gap)||0));this.kv.put('gap',g);return{gap:g}}
-    if(act==='bulkdelete'){
-      if(!s.dev)fail('เฉพาะ dev');
-      if(!Array.isArray(b.names)||!b.names.length||b.names.length>1500)fail('เลือกบัญชีได้ 1-1,500 บัญชีต่อครั้ง');
-      const names=[...new Set(b.names.filter(n=>typeof n==='string'&&n.length<=32))];let deleted=0;
-      for(const n of names){if(n===DEV)continue;if(!this.users.has(n))continue;this.kick(n,4002,'บัญชีถูกลบโดยผู้ดูแล');this.users.delete(n);this.kv.delete('u:'+n);deleted++}
-      return{ok:true,deleted};
-    }
     if(act==='ban'||act==='delete'||act==='resetpw'){
       if(!s.dev)fail('เฉพาะ dev');const u=this.user(name);
       if(act==='delete'){this.kick(name,4002,'บัญชีถูกลบ');this.users.delete(name);this.kv.delete('u:'+name);return{ok:true}}
-      if(act==='ban'){u.banned=!!b.value;const days=Math.max(0,+b.days||0);u.until=u.banned&&days?Date.now()+days*864e5:0;u.reason='';if(u.banned)this.kick(name,4002,'บัญชีถูกแบน')}
+      if(act==='ban'){u.banned=!!b.value;const days=Math.max(0,+b.days||0);u.until=u.banned&&days?Date.now()+days*864e5:0;u.reason=u.banned?String(b.note||'').slice(0,120):'';if(u.banned)this.kick(name,4002,'บัญชีถูกแบน')}
       else{if(typeof pass!=='string'||pass.length<6||pass.length>64)fail('รหัสผ่านต้องยาว 6 ตัวขึ้นไป');u.salt=randomBytes(16).toString('hex');u.hash=hash(pass,u.salt);this.kick(name,4002,'รหัสผ่านถูกเปลี่ยน')}
       this.put(name,u);return this.row(name,u);
     }
@@ -177,8 +166,15 @@ export class Game extends DurableObject {
     if(act==='white'){if(!s.dev)fail('เฉพาะ dev');const u=this.user(name);u.white=!!b.value;this.put(name,u);return this.row(name,u)}
     if(act==='code'){if(!s.dev)fail('เฉพาะ dev');const code=String(b.code||'').trim().toUpperCase();if(!/^[A-Z0-9_]{3,20}$/.test(code))fail('โค้ดใช้ A-Z 0-9 ยาว 3-20');
       const n=v=>Math.max(0,Math.min(1e100,Math.floor(+v)||0)),item=/^[sa]([1-9]|1[0-5])$/.test(b.item)?b.item:'';
-      this.kv.put('code:'+code,{uses:n(b.uses)||1,gold:n(b.gold),gem:n(b.gem),item,x:Math.min(1000,n(b.x)),min:Math.min(10080,n(b.min)),used:[]});return{ok:true}}
-    if(act==='banip'){if(!s.dev)fail('เฉพาะ dev');const u=this.user(name);if(!u.ip)fail('ยังไม่มี IP (ให้ผู้เล่นล็อกอินก่อน)');if(b.value){this.kv.put('ip:'+u.ip,{until:0,reason:'แบนโดยผู้ดูแล'});this.kick(name,4002,'เครือข่ายถูกแบน')}else this.kv.delete('ip:'+u.ip);return this.row(name,u)}
+      if(this.kv.get('code:'+code))fail('มีโค้ดนี้แล้ว ลบก่อนสร้างใหม่');this.kv.put('code:'+code,{uses:n(b.uses)||1,gold:n(b.gold),gem:n(b.gem),item,x:Math.min(1000,n(b.x)),min:Math.min(10080,n(b.min)),used:[]});return{ok:true}}
+    if(act==='banip'){if(!s.dev)fail('เฉพาะ dev');const u=this.user(name);if(!u.ip)fail('ยังไม่มี IP (ให้ผู้เล่นล็อกอินก่อน)');if(b.value){this.kv.put('ip:'+u.ip,1);this.kick(name,4002,'เครือข่ายถูกแบน')}else this.kv.delete('ip:'+u.ip);return this.row(name,u)}
+    if(['codes','codeoff','codedel','delmany'].includes(act)){
+      if(!s.dev)fail('เฉพาะ dev');
+      if(act==='codes')return{codes:[...this.kv.list({prefix:'code:'})].map(([k,c])=>({...c,code:k.slice(5),used:c.used.length}))};
+      if(act==='delmany'){let n=0;for(const x of(Array.isArray(b.names)?b.names:[]).slice(0,1000)){const u=this.users.get(x);if(!u||(u.dev&&!root&&x!==s.name))continue;this.drop(x);n++}return{n}}
+      const key='code:'+String(b.code||'').toUpperCase(),c=this.kv.get(key)||fail('ไม่พบโค้ด');
+      if(act==='codedel')this.kv.delete(key);else{c.off=!!b.off;this.kv.put(key,c)}return{ok:true};
+    }
     if(act==='setadmin'){
       if(!s.dev)fail('เฉพาะ dev');const u=this.user(name);u.admin=!!b.value;if(!u.admin&&!u.dev)this.strip(u,['s16','a16']);this.put(name,u);return this.row(name,u);
     }
@@ -216,6 +212,7 @@ export class Game extends DurableObject {
   webSocketMessage(ws,msg){
     try{
       if(ws.readyState!==1)return;const d=JSON.parse(msg),a=ws.deserializeAttachment(),u=this.users.get(a.name);if(!u)return;
+      if(d.spam){this.cheat(a.name,'ใช้สกิล/พุ่งรัวไม่มีคูลดาวน์');return}
       if(d.far){this.strike(a.name,'far',3,'โจมตีไกลผิดปกติ');return}
       if(d.ask||d.acc||d.leave||d.dg!==undefined)return this.social(ws,a,d);
       if(d.hit)return this.attack(ws,a,d.hit);

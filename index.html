@@ -515,6 +515,9 @@ if(a==='redeem'){const code=$('#cd').value.trim();push();return setTimeout(()=>a
 cmd3(c)};
 const menu3=menu;menu=function(){menu3();const q=$('#panel .grid');if(q&&NET.token)q.insertAdjacentHTML('beforeend',btn('keys','ตั้งปุ่ม')+btn('code','กรอกโค้ด'))};
 let dgId=0;function dungeon(d){if(d.id===dgId)return;dgId=d.id;portal={x:d.x,y:d.y};announce({by:'ดันเจี้ยน',text:'ประตูเปิดที่ '+Z[zoneAt(d.x,d.y)][0]+' (เมนู > แผนที่ แล้วตามวงสีม่วง)'})}
+// จับการใช้สกิล/พุ่งถี่กว่าคูลดาวน์
+const MINCD={attack:.2,heavy:1.4,skill:2,s1:4,s2:11,dash:1},used={},fast=[],act4=act;
+act=function(a){const ready=!((cd[a]||0)>0);act4(a);if(!(a in MINCD)||!ready||!(cd[a]>0))return;const now=performance.now();if(now-(used[a]||-1e9)<MINCD[a]*700){fast.push(now);while(fast[0]<now-30000)fast.shift();if(fast.length>=6&&NET.sock&&NET.sock.readyState===1)NET.sock.send('{"spam":1}')}used[a]=now};
 login();
 </script>
 </body></html>
