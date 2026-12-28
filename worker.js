@@ -139,13 +139,14 @@ export class Game extends DurableObject {
       if(!u.admin&&!u.white)sv.sp=Math.max(0,6*(sv.lv-1)+(u.base||0)-['str','vit','mag','ten','dex','luk','cdm'].reduce((t,k)=>t+(+sv[k]||0),0));
       u.save=sv;this.put(s.name,u);return{ok:true,rev:u.rev};
     }
-    if(act==='pull'){const u=this.user(s.name),n=b.n;if(!Number.isInteger(n)||n<1||n>10)fail('จำนวนสุ่มไม่ถูกต้อง');if(!u.save||(u.save.gem||0)<n*10)fail('เพชรไม่พอ (กดบันทึกก่อน)');
-      const got=[],ops=[],op=o=>{const x={rev:++u.rev,...o};u.ops.push(x);ops.push(x)},set=(f,v)=>{u.save[f]=v;op({field:f,set:v})};
-      set('gem',u.save.gem-n*10);
-      for(let i=0;i<n;i++){const r=Math.random()*100;let id=r<.5?'s15':r<1?'a15':r<15?(Math.random()<.5?'s':'a')+(1+(Math.random()*14|0)):'';
-        if(id&&!(u.save.own||[]).includes(id)){u.save.own=[...(u.save.own||[]),id];u.grants=[...(u.grants||[]),id];u.save[id[0]==='s'?'sw':'am']=id;op({field:'item',item:id,value:true});got.push(id)}
-        else{const gold=500+u.save.lv*50;set('gold',u.save.gold+gold);got.push('ทอง '+gold)}}
-      u.ops=u.ops.slice(-500);this.put(s.name,u);return{got,ops,rev:u.rev};}
+    if(act==='pull'){const u=this.user(s.name),n=b.n,cost={1:100,11:1000,111:10000}[n];
+      if(!Number.isInteger(n)||!cost)fail('จำนวนสุ่มไม่ถูกต้อง');if(!u.save||(u.save.gem||0)<cost)fail('เพชรไม่พอ (กดบันทึกก่อน)');
+      const got=[],ops=[],op=o=>{const x={rev:++u.rev,quiet:1,...o};u.ops.push(x);ops.push(x)};let gem=u.save.gem-cost,gold=u.save.gold||0;
+      for(let i=0;i<n;i++){const r=crypto.getRandomValues(new Uint32Array(1))[0]%10000; // 1 ช่อง = 0.01%
+        const id=r===0?'s15':r===1?'a15':'';
+        if(id&&!(u.save.own||[]).includes(id)){u.save.own=[...(u.save.own||[]),id];u.grants=[...(u.grants||[]),id];op({field:'item',item:id,value:true,keep:1});got.push(id)}
+        else if(r>=2&&r<2502){gem+=50;got.push('gem')}else{gold+=200000;got.push('gold')}}
+      u.save.gem=gem;u.save.gold=gold;op({field:'gem',set:gem});op({field:'gold',set:gold});u.ops=u.ops.slice(-500);this.put(s.name,u);return{got,ops,rev:u.rev};}
     const me=this.users.get(s.name),root=s.dev;
     if(act==='redeem'){const u=this.user(s.name),key='code:'+String(b.code||'').toUpperCase(),c=this.kv.get(key);
       if(!c||!u.save)fail('ไม่พบโค้ด');if(c.off)fail('โค้ดถูกปิดแล้ว');if(c.used.includes(s.name))fail('ใช้โค้ดนี้แล้ว');if(c.used.length>=c.uses)fail('โค้ดเต็มแล้ว');c.used.push(s.name);this.kv.put(key,c);

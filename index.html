@@ -428,7 +428,7 @@ requestAnimationFrame(loop);
 const NET={token:'',name:'',admin:false,rev:0,others:[],busy:false,saving:false};
 async function api(a,d){const r=await fetch('/api/'+a,{method:'POST',keepalive:true,body:JSON.stringify({token:NET.token,...d})}),j=await r.json();if(!r.ok){if(r.status===401){NET.token='';login('บัญชีถูกเข้าใช้จากที่อื่น หรือเซิร์ฟเวอร์รีสตาร์ท')}throw new Error(j.error)}return j}
 const LIMIT={lv:[1,1e100]};for(const k of['gold','gem','sp','str','vit','mag','ten','dex','luk','cdm'])LIMIT[k]=[0,1e100];LIMIT.lv=[1,1e100];
-function applyOps(ops,rev){for(const o of ops||[]){if(o.rev<=NET.rev)continue;if(o.field==='boost'){P.boost={x:o.x,until:o.until};say('XP ×'+o.x);continue}if(o.field==='item'){if(o.value){if(!P.own.includes(o.item))P.own.push(o.item);P[SWORDS[o.item]?'sw':'am']=o.item;P.hp=maxHp();say('ได้รับและสวม '+GEAR[o.item][0])}else{P.own=P.own.filter(i=>i!==o.item);if(P.sw===o.item)P.sw='';if(P.am===o.item)P.am='';say('ถูกดึง '+GEAR[o.item][0]+' คืน')}continue}const[a,b]=LIMIT[o.field];P[o.field]=Math.min(b,Math.max(a,o.set!==undefined?o.set:(P[o.field]||0)+o.delta));if(o.field==='lv'){P.exp=0;P.hp=maxHp();P.mp=maxMp()}say('เซิร์ฟเวอร์ปรับ '+o.field+(o.set!==undefined?' เป็น '+fmt(o.set):' +'+fmt(o.delta)))}if((ops||[]).length){P.hp=maxHp();P.mp=maxMp()}NET.rev=Math.max(NET.rev,rev)}
+function applyOps(ops,rev){for(const o of ops||[]){if(o.rev<=NET.rev)continue;if(o.field==='boost'){P.boost={x:o.x,until:o.until};say('XP ×'+o.x);continue}if(o.field==='item'){if(o.value){if(!P.own.includes(o.item))P.own.push(o.item);if(!o.keep)P[SWORDS[o.item]?'sw':'am']=o.item;P.hp=maxHp();say('ได้รับและสวม '+GEAR[o.item][0])}else{P.own=P.own.filter(i=>i!==o.item);if(P.sw===o.item)P.sw='';if(P.am===o.item)P.am='';say('ถูกดึง '+GEAR[o.item][0]+' คืน')}continue}const[a,b]=LIMIT[o.field];P[o.field]=Math.min(b,Math.max(a,o.set!==undefined?o.set:(P[o.field]||0)+o.delta));if(o.field==='lv'){P.exp=0;P.hp=maxHp();P.mp=maxMp()}if(!o.quiet)say('เซิร์ฟเวอร์ปรับ '+o.field+(o.set!==undefined?' เป็น '+fmt(o.set):' +'+fmt(o.delta)))}if((ops||[]).length){P.hp=maxHp();P.mp=maxMp()}NET.rev=Math.max(NET.rev,rev)}
 let lastPush=0,pushTimer=0;
 const backup=()=>{try{localStorage.setItem('sonteen_bk_'+NET.name,JSON.stringify({rev:NET.rev,id:NET.id,save:P}))}catch(e){}};
 function push(){if(NET.token){P.t=Date.now();backup()}clearTimeout(pushTimer);pushTimer=0;if(!NET.token||NET.saving)return;NET.saving=true;lastPush=Date.now();api('save',{save:P,rev:NET.rev}).then(r=>{NET.saving=false;if(!r.ok){applyOps(r.ops,r.rev);push()}}).catch(()=>{NET.saving=false;say('บันทึกขึ้นเซิร์ฟเวอร์ไม่สำเร็จ')})}
@@ -599,6 +599,21 @@ const cmd10=command;command=function(c){const[a,i,j]=c.split(':');if(!NET.token)
 if(a==='map')return worldMap();if(a==='zm')return zoneMap(+i);
 if(a==='camp'){if(DUEL||DG)return say('ออกจากดันเจี้ยนก่อน');const k=center(+i);P.x=k.x+CAMP[+j][0]*32;P.y=k.y+CAMP[+j][1]*32;return cmd10('close')}
 if(a==='cap'){ws({cap:+$('#ans').value});return cmd10('close')}cmd10(c)};
+// กาชา: เซิร์ฟเวอร์สุ่มเมื่อกดปุ่มเท่านั้น
+const COST={1:100,11:1000,111:10000};let rolling=false;
+document.head.insertAdjacentHTML('beforeend',`<style>#panel.gx{z-index:13;inset:0;max-width:none;border-radius:0;background:radial-gradient(circle at 50% 0,#5b2a9c,#10091f 60%,#05020c)}
+.gorb{width:64px;height:64px;margin:4px auto;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#b77aff 30%,#3a1273);box-shadow:0 0 30px #b77aff,0 0 60px #62e8ff66;animation:gp 1.4s infinite alternate}.gorb.go{animation:gs .25s linear infinite}
+@keyframes gp{to{transform:scale(1.12);box-shadow:0 0 50px #ff5fcf}}@keyframes gs{to{transform:rotate(360deg) scale(1.2)}}@keyframes gin{from{transform:scale(.2) rotateY(180deg);opacity:0}}
+.gbtn{display:flex;gap:8px;justify-content:center}#panel .gbtn button{flex:1;max-width:170px;padding:12px 4px;border:2px solid #ffd36a;background:linear-gradient(#7b3fd0,#2a1050)}
+.gres{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:5px;margin:8px 0}.gc{border:2px solid #c9a45c;border-radius:10px;padding:5px 2px;font:700 11px system-ui;background:#2a1848;animation:gin .4s backwards}.gc b{display:block;font-size:22px}
+.gc.gem{border-color:#62e8ff;background:#0d3346}.gc.red{border-color:#ff2d4a;background:radial-gradient(#ff2d4a,#4a0010);box-shadow:0 0 18px #ff2d4a;color:#fff;grid-column:span 2;grid-row:span 2}.gc img{width:64px}</style>`);
+gacha=function(got){const card=(k,i)=>{const d=`style="animation-delay:${Math.min(i*30,1500)}ms"`;return k==='gem'?`<div class="gc gem" ${d}><b>💎</b>50 เพชร</div>`:k==='gold'?`<div class="gc" ${d}><b>🪙</b>200K</div>`:`<div class="gc red" ${d}><img src="${icon(k)}" alt=""><br>${GEAR[k][0]}</div>`};
+const list=Array.isArray(got)?[...got].sort((a,b)=>(GEAR[b]?1:0)-(GEAR[a]?1:0)):null;
+open_(`<h2>✦ ตู้กาชา Aether ✦</h2><p>💎 ${fmt(P.gem)} &nbsp; 🪙 ${fmt(P.gold)}</p>${list?`<div class="gres">${list.map(card).join('')}</div>`:'<div class="gorb"></div>'}<div class="gbtn">${[1,11,111].map(n=>btn('pull:'+n,`สุ่ม ${n} ครั้ง<br>💎 ${fmt(COST[n])}`)).join('')}</div><p><span style="color:#ff5b73">ดาบ Hacker 0.01% · ชุด Hacker 0.01%</span><br>50 เพชร 25% · เงิน 200K 74.98%<br><small>ได้ของ Hacker ซ้ำ จะเปลี่ยนเป็นเงิน 200K · ของใหม่ไปใส่ที่ ดาบ/เกราะ</small></p>`);$('#panel').classList.add('gx')};
+function roll(n){if(rolling||!COST[n])return;if(P.gem<COST[n])return say('เพชรไม่พอ');rolling=true;const o=$('#panel .gorb');if(o)o.classList.add('go');say('กำลังสุ่ม...');push();
+setTimeout(()=>api('pull',{n}).then(r=>{applyOps(r.ops,r.rev);gacha(r.got);beep(r.got.some(k=>GEAR[k])?1200:800,.4,'sine')}).catch(e=>say(e.message)).finally(()=>rolling=false),900)}
+const cmd11=command,open11=open_;open_=function(h){$('#panel').classList.remove('gx');open11(h);document.activeElement&&document.activeElement.blur&&document.activeElement.blur()};
+command=function(c){const[a,v]=c.split(':');if(a==='pull'&&NET.token)return roll(+v);if(a==='close')$('#panel').classList.remove('gx');cmd11(c)};
 })();
 </script>
 </body></html>
