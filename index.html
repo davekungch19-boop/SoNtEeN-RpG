@@ -446,7 +446,7 @@ draw=function(){baseDraw();if(!NET.token)return;const cx=Math.max(0,Math.min(W-V
 const tag=(n,lv,adm,x,y,o)=>{const t=(o.pvp?'⚔ ':'')+n+' Lv'+fmt(lv)+(o.bounty?' ☠'+fmt(o.bounty):'');g.fillStyle='#000';g.fillText(t,x+1,y+1);g.fillStyle='#fff';g.fillText(t,x,y);if(adm){g.fillStyle='#3dff6e';g.fillText('✔',x+g.measureText(t).width/2+8,y)}};
 for(const o of NET.others){o.sx=o.sx===undefined?o.x:o.sx+(o.x-o.sx)*.2;o.sy=o.sy===undefined?o.y:o.sy+(o.y-o.sy)*.2;const x=o.sx-cx,y=o.sy-cy;if(x<-40||y<-40||x>VW+40||y>VH+40)continue;sprite(heroArt(o.am),x,y+15,54,1,0);g.drawImage(weaponImg(o.sw||'',o.job),x+2,y-22,56,28);tag(o.name,o.lv,o.admin,x,y-44,o);if(o.pvp){g.fillStyle='#ff4d6d';g.fillRect(x-18,y-40,36*o.hp,4)}}
 tag(NET.name,P.lv,NET.admin,P.x-cx,P.y-cy-48,{pvp:PVP,bounty:NET.bounty})};
-function onSync(r){if(r.dg)dungeon(r.dg);NET.bounty=r.bounty||0;const old=new Map(NET.others.map(o=>[o.name,o]));NET.others=r.players.map(p=>({...p,sx:old.get(p.name)?.sx,sy:old.get(p.name)?.sy}));NET.admin=r.admin;NET.dev=r.dev;if(r.rev>NET.rev){applyOps(r.ops,r.rev);push()}}
+function onSync(r){forced(!!r.fpvp);if(r.dg)dungeon(r.dg);NET.bounty=r.bounty||0;const old=new Map(NET.others.map(o=>[o.name,o]));NET.others=r.players.map(p=>({...p,sx:old.get(p.name)?.sx,sy:old.get(p.name)?.sy}));NET.admin=r.admin;NET.dev=r.dev;if(r.rev>NET.rev){applyOps(r.ops,r.rev);push()}}
 function socket(){if(NET.sock&&NET.sock.readyState<2)return NET.sock;if(Date.now()-(NET.tried||0)<5000)return null;NET.tried=Date.now();const w=new WebSocket(location.origin.replace(/^http/,'ws')+'/api/ws?token='+NET.token);w.onmessage=e=>{const r=JSON.parse(e.data);if(r.pv)hurt(r.pv);else if(r.note)say(r.note);else if(r.ann)announce(r.ann);else if(r.auth)auth(r.auth);else if(r.cap){if(!$('#ans'))captcha(r.cap)}else if(r.fx)seeFx(r.fx);else if(r.msg||r.friends||r.fx)social2(r);else if(r.inv||r.duel||r.end!==undefined)social(r);else onSync(r)};w.onclose=e=>{if(e.code===4002&&w===NET.sock&&NET.token){NET.token='';login(e.reason);return}if(e.code===4001&&w===NET.sock&&NET.token){NET.token='';login('ถูกออกจากระบบ กรุณาเข้าสู่ระบบใหม่')}};return NET.sock=w}
 let sent='',sentAt=0;
 setInterval(async()=>{if(!NET.token||NET.busy||document.hidden)return;const d={s:Object.fromEntries(['lv','gold','gem','sp','str','vit','mag','ten','dex','luk','cdm'].map(k=>[k,P[k]||0])),x:Math.round(P.x),y:Math.round(P.y),lv:P.lv,rev:NET.rev,ti:TI,pvp:PVP,job:P.job,sw:P.sw,am:P.am,atk:Math.round(atk()),mhp:maxHp()};
@@ -474,7 +474,7 @@ let DUEL=null,SPEC='',DG=null,portal=null,portalT=20;
 const ws=o=>NET.sock&&NET.sock.readyState===1&&NET.sock.send(JSON.stringify(o));
 who=function(){const at=o=>Z[zoneAt(o.x,o.y)][0];open_(`<h2>ออนไลน์ ${NET.others.length+1} คน</h2>${btn('leave','ออกจากปาร์ตี้')}<p>${NET.name} (คุณ) ${at(P)}</p>`+NET.others.map(o=>`<p>${o.mate?'🟦 ':''}${o.name} Lv ${fmt(o.lv)} ${at(o)}<br>${btn('party:'+o.name,'ชวนปาร์ตี้')}${btn('duel:'+o.name,'ท้ารบ')}${NET.admin?btn('spec:'+o.name,'ดูมุมมอง')+btn('goto:'+o.name,'วาปไปหา'):''}</p>`).join(''))};
 function social(r){if(r.inv){const k=r.inv.type;open_(`<h2>${k==='duel'?'⚔ สารท้ารบ':'คำชวนปาร์ตี้'}</h2><p>จาก ${r.inv.from}</p>${btn('acc:'+k+':'+r.inv.from,'ยอมรับ')}`)}
-if(r.duel){command('close');DUEL={op:r.duel.op,x:P.x,y:P.y,end:Date.now()+90000};P.x=2100+r.duel.side*120;P.y=800;E=E.filter(e=>!e.dg);DG=null;P.hp=maxHp();say('โคลอสเซียม: สู้กับ '+DUEL.op+' (พลังเท่ากัน)')}
+if(r.duel){command('close');DUEL={forced:r.duel.forced,op:r.duel.op,x:P.x,y:P.y,end:Date.now()+90000};P.x=2100+r.duel.side*120;P.y=800;E=E.filter(e=>!e.dg);DG=null;P.hp=maxHp();say('โคลอสเซียม: สู้กับ '+DUEL.op+' (พลังเท่ากัน)')}
 if(r.end!==undefined&&DUEL){P.x=DUEL.x;P.y=DUEL.y;P.hp=maxHp();DUEL=null;say(r.end===NET.name?'คุณชนะ!':r.end+' ชนะ')}}
 const cmd2=command;command=function(c){const[a,v,n]=c.split(':');if(!NET.token)return cmd2(c);
 if(a==='party'||a==='duel'){ws({ask:a,to:v});say('ส่งคำเชิญถึง '+v);return cmd2('close')}
@@ -614,6 +614,20 @@ function roll(n){if(rolling||!COST[n])return;if(P.gem<COST[n])return say('เพ
 setTimeout(()=>api('pull',{n}).then(r=>{applyOps(r.ops,r.rev);gacha(r.got);beep(r.got.some(k=>GEAR[k])?1200:800,.4,'sine')}).catch(e=>say(e.message)).finally(()=>rolling=false),900)}
 const cmd11=command,open11=open_;open_=function(h){$('#panel').classList.remove('gx');open11(h);document.activeElement&&document.activeElement.blur&&document.activeElement.blur()};
 command=function(c){const[a,v]=c.split(':');if(a==='pull'&&NET.token)return roll(+v);if(a==='close')$('#panel').classList.remove('gx');cmd11(c)};
+// เมนู DEV
+let FORCE=false,pairA='';
+$('#quick').insertAdjacentHTML('beforeend','<button id="devBtn" style="display:none;border-color:#3df;color:#3df">DEV</button>');
+function devMenu(){open_(`<h2 style="color:#3df">เมนู DEV</h2>${btn('dv:reset:','รีเซ็ตฆ่าคนเดิมทั้งหมด')}${btn('adminpanel','แผงควบคุม')}${pairA?`<p>เลือกคู่ต่อสู้ของ <b>${pairA}</b> ${btn('pair:','ยกเลิก')}</p>`:''}`+([...NET.others,{name:NET.name,me:1,lv:P.lv}].map(o=>`<p><b>${o.name}</b> Lv ${fmt(o.lv)}${o.fpvp?' 🔒PvP':''}<br>${pairA?(pairA===o.name?'':btn('pair:'+o.name,'ให้สู้กับ '+pairA)):btn('dv:pvp:'+o.name,o.fpvp?'ปลดบังคับ PvP':'บังคับ PvP')+(o.me?'':btn('dv:duel:'+o.name,'บังคับสู้กับฉัน'))+btn('pair:'+o.name,'จับคู่ให้สู้')+btn('dv:reset:'+o.name,'รีเซ็ตฆ่าซ้ำ')+(o.me?'':btn('spec:'+o.name,'ดูมุมมอง')+btn('goto:'+o.name,'วาปไปหา'))}</p>`).join('')))}
+$('#devBtn').onclick=()=>{if(NET.token&&NET.dev){pairA='';devMenu()}};
+const cmd12=command;command=function(c){const[a,v,n]=c.split(':');if(!NET.token)return cmd12(c);
+if(a==='devmenu'){pairA='';return devMenu()}
+if(a==='dv'){if(v==='pvp'){const o=NET.others.find(o=>o.name===n);ws({dv:'pvp',to:n,on:!(n===NET.name?FORCE:o&&o.fpvp)})}else ws({dv:v,to:n});say('ส่งคำสั่งแล้ว');return cmd12('close')}
+if(a==='pair'){if(!v){pairA='';return devMenu()}if(!pairA){pairA=v;return devMenu()}ws({dv:'duel',to:pairA,vs:v});pairA='';say('บังคับสู้แล้ว');return cmd12('close')}
+if(a==='leave'&&DUEL&&Date.now()<DUEL.end-5000&&DUEL.forced)return say('การต่อสู้นี้ถูกบังคับ ออกไม่ได้');
+cmd12(c)};
+const menu12=menu;menu=function(){menu12();const q=$('#panel .grid');if(q&&NET.token&&NET.dev)q.insertAdjacentHTML('afterbegin',btn('devmenu','เมนู DEV'))};
+function forced(on){if(FORCE===on)return;FORCE=on;if(on)PVP=true;else PVP=false;const b=$('#pvpBtn');b.textContent=on?'PvP บังคับ':'PvP ปิด';b.classList.toggle('on',on);b.disabled=on;say(on?'DEV บังคับเปิด PvP ให้คุณ':'ยกเลิกการบังคับ PvP แล้ว')}
+const up12=update;update=function(dt){up12(dt);$('#devBtn').style.display=NET.token&&NET.dev?'':'none'};
 })();
 </script>
 </body></html>
