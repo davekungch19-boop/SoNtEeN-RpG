@@ -14,7 +14,7 @@ const worn=(u,id)=>SPECIAL.includes(id)&&!(u.grants||[]).includes(id)?'':id||'';
 const fail=m=>{throw{m}};
 const hash=(p,salt)=>scryptSync(p,salt,32).toString('hex');
 
-const why=e=>/exceeded|limit/i.test(e?.message)?'โควตาฟรีของวันนี้หมด ระบบจะกลับมาตอน 07:00 น.':'เซิร์ฟเวอร์ขัดข้อง: '+String(e?.message).slice(0,120);
+const why=e=>'เซิร์ฟเวอร์ขัดข้อง: '+String(e?.message||e).slice(0,200);
 export default {
   fetch(req,env){
     const path=new URL(req.url).pathname;
