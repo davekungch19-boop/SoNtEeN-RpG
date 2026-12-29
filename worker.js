@@ -14,10 +14,11 @@ const worn=(u,id)=>SPECIAL.includes(id)&&!(u.grants||[]).includes(id)?'':id||'';
 const fail=m=>{throw{m}};
 const hash=(p,salt)=>scryptSync(p,salt,32).toString('hex');
 
+const why=e=>/exceeded|limit/i.test(e?.message)?'โควตาฟรีของวันนี้หมด ระบบจะกลับมาตอน 07:00 น.':'เซิร์ฟเวอร์ขัดข้อง: '+String(e?.message).slice(0,120);
 export default {
   fetch(req,env){
     const path=new URL(req.url).pathname;
-    if(path.startsWith('/api/'))return env.GAME.get(env.GAME.idFromName('main')).fetch(req);
+    if(path.startsWith('/api/'))return env.GAME.get(env.GAME.idFromName('main')).fetch(req).catch(e=>Response.json({error:why(e)},{status:503}));
     const page=path==='/'||path==='/index.html'?game:path==='/admin'||path==='/admin.html'?admin:null;
     return page===null?new Response('',{status:404}):new Response(page,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-cache'}});
   }
@@ -27,7 +28,6 @@ export class Game extends DurableObject {
   constructor(ctx,env){super(ctx,env);this.kv=ctx.storage.kv;this.users=new Map();this.tries=new Map();
     for(const[k,v]of this.kv.list({prefix:'u:'}))this.users.set(k.slice(2),v)}
   put(n,u){this.users.set(n,u);this.kv.put('u:'+n,u)}
-  kick(n){for(const[k,v]of this.kv.list({prefix:'s:'}))if(v.name===n&&!v.dev)this.kv.delete(k);for(const ws of this.ctx.getWebSockets())if(ws.deserializeAttachment().name===n)ws.close(4001,'kick')}
   // Anti-cheat: แบน 3 วัน (ยกเว้นแอดมินและ whitelist)
   cheat(name,reason){const u=this.users.get(name);if(!u||u.admin||u.white)return false;
     u.banned=true;u.until=Date.now()+3*864e5;u.reason=reason;this.put(name,u);this.kick(name,4002,'ถูกแบน 3 วัน: '+reason);return true}
@@ -82,6 +82,8 @@ export class Game extends DurableObject {
     else if(d.dv==='reset'){for(const[k]of[...this.kv.list({prefix:'k:'})]){const[,x,y]=k.split(':');if(!to||x===to||y===to)this.kv.delete(k)}}
     else if(d.dv==='duel'){const vs=String(d.vs||a.name),x=this.sock(to),y=this.sock(vs);if(!x||!y||to===vs)return;const now=Date.now(),set=(w,op)=>w.serializeAttachment({...w.deserializeAttachment(),duel:op,hp:1,hurt:now,forced:now+85000});
       set(x,vs);set(y,to);this.send(to,{duel:{op:vs,side:-1,forced:1}});this.send(vs,{duel:{op:to,side:1,forced:1}})}}
+  lazy(n,u){this.users.set(n,u);(this.dirty||=new Set()).add(n);if(!this.armed){this.armed=true;this.ctx.storage.setAlarm(Date.now()+9000)}}
+  alarm(){this.armed=false;for(const n of this.dirty||[]){const u=this.users.get(n);if(u)this.kv.put('u:'+n,u)}this.dirty?.clear()}
   user(n){return this.users.get(n)||fail('ไม่พบบัญชี')}
   session(name,dev){
     for(const[k,v]of this.kv.list({prefix:'s:'}))if(v.name===name&&v.dev===dev)this.kv.delete(k);
@@ -107,7 +109,7 @@ export class Game extends DurableObject {
       const b=JSON.parse(text||'{}');let s=null;
       if(act!=='login'&&act!=='register'){s=this.kv.get('s:'+b.token);if(!s)return Response.json({error:'กรุณาเข้าสู่ระบบใหม่'},{status:401})}
       return Response.json(this.run(act,b,s,req.headers.get('cf-connecting-ip')||''));
-    }catch(e){if(!e.m)console.error(e);return Response.json({error:e.m||'คำขอไม่ถูกต้อง'},{status:400})}
+    }catch(e){if(!e.m)console.error(e);return Response.json({error:e.m||why(e)},{status:400})}
   }
 
   run(act,b,s,ip){
@@ -261,7 +263,7 @@ export class Game extends DurableObject {
         if(farming&&!staff&&!u.cap){u.farm=(u.farm||0)+Math.min(10,(now-(u.lastKill||now))/1000);u.lastKill=now;
           if(u.farm>(u.capAt||=900+Math.random()*600)){const x=10+Math.random()*40|0,y=2+Math.random()*9|0;u.cap={q:x+'+'+y,a:x+y,n:0}}}
         for(const e of d.ev.slice(0,30))if(e&&typeof e==='object'&&!(u.cap&&!staff&&['kill','wave','chest','gather','sell'].includes(e.k)))event(u,e,price,NEED);
-        if(u.cap&&!staff)ws.send(JSON.stringify({cap:u.cap.q}));this.put(a.name,u);
+        if(u.cap&&!staff)ws.send(JSON.stringify({cap:u.cap.q}));this.lazy(a.name,u);
         ws.send(JSON.stringify({auth:Object.fromEntries(OWNED.filter(k=>s[k]!==undefined).map(k=>[k,s[k]]))}));return}
       if(d.spam){this.cheat(a.name,'ใช้สกิล/พุ่งรัวไม่มีคูลดาวน์');return}
       if(d.far){this.strike(a.name,'far',3,'โจมตีไกลผิดปกติ');return}
